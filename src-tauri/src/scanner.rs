@@ -1110,10 +1110,18 @@ pub struct RepoAnalysis {
     pub file_count: u32,
 }
 
+/// `path` relative to `root`, always separated by `/` so the interface can
+/// group and display it the same way on every platform.
 fn relative_path(path: &Path, root: &Path, name: &str) -> String {
     path.strip_prefix(root)
         .ok()
-        .map(|relative| relative.to_string_lossy().to_string())
+        .map(|relative| {
+            relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
         .filter(|relative| !relative.is_empty())
         .unwrap_or_else(|| name.to_string())
 }
@@ -1340,6 +1348,15 @@ mod tests {
     }
 
     #[test]
+    fn relative_paths_use_forward_slashes_on_every_platform() {
+        let root = Path::new("work");
+        let nested = root.join("clients").join("app");
+        assert_eq!(relative_path(&nested, root, "app"), "clients/app");
+        assert_eq!(relative_path(root, root, "work"), "work");
+        assert_eq!(relative_path(Path::new("elsewhere"), root, "elsewhere"), "elsewhere");
+    }
+
+    #[test]
     fn discovers_nested_repositories_and_skips_dependencies() {
         let directory = temp_dir("discover");
         for repo in ["alpha", "nested/beta", "node_modules/hidden"] {
@@ -1354,7 +1371,7 @@ mod tests {
                 path.strip_prefix(&directory)
                     .unwrap()
                     .to_string_lossy()
-                    .to_string()
+                    .replace('\\', "/")
             })
             .collect();
         assert!(names.contains(&"alpha".to_string()));

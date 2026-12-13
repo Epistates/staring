@@ -33,6 +33,9 @@ walkdir = "2.5.0"
 rayon = "1.10"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+which = "8"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

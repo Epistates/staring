@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::process::background_command;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -19,15 +20,23 @@ const BETWEEN_OPERATIONS: Duration = Duration::from_millis(200);
 /// and a small number keeps SSH agents and Git hosts comfortable.
 const BATCH_WORKERS: usize = 4;
 
+/// The `git` to run. Apps started from the macOS Dock or Finder get a minimal
+/// `PATH`, so common install locations are checked before falling back to a
+/// `PATH` lookup, which is how Git for Windows and Linux packages are found.
 fn git_binary() -> &'static str {
     static GIT: OnceLock<String> = OnceLock::new();
     GIT.get_or_init(|| {
-        for candidate in [
-            "/opt/homebrew/bin/git",
-            "/usr/local/bin/git",
-            "/usr/bin/git",
-            "/bin/git",
-        ] {
+        let candidates: &[&str] = if cfg!(unix) {
+            &[
+                "/opt/homebrew/bin/git",
+                "/usr/local/bin/git",
+                "/usr/bin/git",
+                "/bin/git",
+            ]
+        } else {
+            &[]
+        };
+        for candidate in candidates {
             if Path::new(candidate).is_file() {
                 return candidate.to_string();
             }
@@ -62,7 +71,7 @@ fn run_git(args: &[OsString], timeout: Duration) -> Result<GitOutput, String> {
         .map_err(|error| format!("Could not prepare Git output: {error}"))?;
     let stderr_file = fs::File::create(&stderr_path)
         .map_err(|error| format!("Could not prepare Git output: {error}"))?;
-    let child = Command::new(git_binary())
+    let child = background_command(git_binary())
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
@@ -766,6 +775,12 @@ mod tests {
         assert!(output.success, "{}", output_detail(&output));
     }
 
+    /// A checked-out file's text with Windows line endings undone, since Git
+    /// for Windows converts them on checkout by default.
+    fn read_checkout(path: &Path) -> String {
+        fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+    }
+
     fn test_directory(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
             "staring-git-sync-test-{}-{name}",
@@ -798,7 +813,7 @@ mod tests {
         assert_eq!(fetched.incoming, 1, "{}", fetched.results[0].message);
         assert_eq!(fetched.results[0].status.as_ref().unwrap().behind, 1);
         assert_eq!(
-            fs::read_to_string(local_path.join("README.md")).unwrap(),
+            read_checkout(&local_path.join("README.md")),
             "one\n",
             "fetch must not touch the working tree"
         );
@@ -806,10 +821,7 @@ mod tests {
         let updated = pull_repositories(&[local], |_, _, _| {}).unwrap();
         assert_eq!(updated.updated, 1, "{}", updated.results[0].message);
         assert_eq!(updated.results[0].status.as_ref().unwrap().behind, 0);
-        assert_eq!(
-            fs::read_to_string(local_path.join("README.md")).unwrap(),
-            "two\n"
-        );
+        assert_eq!(read_checkout(&local_path.join("README.md")), "two\n");
 
         commit_file(&local_path, "local\n", "Local");
         commit_file(&other_path, "remote\n", "Remote");

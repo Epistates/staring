@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::process::background_command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -266,7 +266,10 @@ pub async fn list_directory(path: String) -> Result<Vec<FileEntry>, String> {
         .flatten()
     {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == ".git" || name == ".DS_Store" {
+        if matches!(
+            name.as_str(),
+            ".git" | ".DS_Store" | "Thumbs.db" | "desktop.ini"
+        ) {
             continue;
         }
         let path = entry.path();
@@ -352,14 +355,20 @@ pub async fn detect_github_token() -> Result<Option<String>, String> {
     {
         return Ok(Some(token.trim().to_string()));
     }
-    let candidates = [
-        "gh",
-        "/opt/homebrew/bin/gh",
-        "/usr/local/bin/gh",
-        "/usr/bin/gh",
-    ];
+    let candidates: &[&str] = if cfg!(unix) {
+        &[
+            "gh",
+            "/opt/homebrew/bin/gh",
+            "/usr/local/bin/gh",
+            "/usr/bin/gh",
+        ]
+    } else {
+        &["gh"]
+    };
     for candidate in candidates {
-        if let Ok(output) = Command::new(candidate).args(["auth", "token"]).output()
+        if let Ok(output) = background_command(candidate)
+            .args(["auth", "token"])
+            .output()
             && output.status.success()
         {
             let token = String::from_utf8_lossy(&output.stdout).trim().to_string();

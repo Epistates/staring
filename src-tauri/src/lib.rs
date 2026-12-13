@@ -4,6 +4,7 @@ mod git_sync;
 mod github;
 mod launch;
 mod models;
+mod process;
 mod readme_index;
 mod scanner;
 mod store;
