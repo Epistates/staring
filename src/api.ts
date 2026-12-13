@@ -23,32 +23,12 @@ import type {
 
 type Args = Record<string, unknown>;
 
-/** True inside the Tauri webview; false in a plain browser preview. */
-export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-let mockInvoke: ((command: string, args?: Args) => Promise<unknown>) | null = null;
-
-async function call<T>(command: string, args?: Args): Promise<T> {
-  if (inTauri) return invoke<T>(command, args);
-  if (!mockInvoke) {
-    mockInvoke = (await import("./mock")).mockInvoke;
-  }
-  return mockInvoke(command, args) as Promise<T>;
+function call<T>(command: string, args?: Args): Promise<T> {
+  return invoke<T>(command, args);
 }
 
 /** Subscribes to a backend event. Returns an unsubscribe function. */
 export function onEvent<T>(name: string, handler: (payload: T) => void): () => void {
-  if (!inTauri) {
-    let stop: (() => void) | null = null;
-    let cancelled = false;
-    void import("./mock").then(({ mockListen }) => {
-      if (!cancelled) stop = mockListen(name, handler as (payload: unknown) => void);
-    });
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }
   let unlisten: (() => void) | null = null;
   let cancelled = false;
   void listen<T>(name, (event) => handler(event.payload)).then((stop) => {
@@ -62,22 +42,17 @@ export function onEvent<T>(name: string, handler: (payload: T) => void): () => v
 }
 
 export async function chooseDirectory(defaultPath?: string): Promise<string | null> {
-  if (!inTauri) return window.prompt("Folder path") || null;
   const selected = await open({ directory: true, multiple: false, defaultPath });
   return typeof selected === "string" ? selected : null;
 }
 
 export async function openExternal(url: string): Promise<void> {
-  if (!inTauri) {
-    window.open(url, "_blank", "noopener");
-    return;
-  }
   await openUrl(url);
 }
 
 /** A URL the webview can load for a local file (README images). */
 export function localFileUrl(path: string): string {
-  return inTauri ? convertFileSrc(path) : `file://${path}`;
+  return convertFileSrc(path);
 }
 
 export const api = {

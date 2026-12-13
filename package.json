@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "bun test tests",
-    "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {

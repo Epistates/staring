@@ -24,5 +24,4 @@ dist-ssr
 *.sw?
 
 # Local development data (real scan dumps for browser previews)
-.dev/
 .worktrees/

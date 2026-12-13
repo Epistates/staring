@@ -87,21 +87,6 @@ bun install
 bun run tauri dev
 ```
 
-Frontend only, in a browser with sample data:
-
-```sh
-bun run dev        # http://localhost:1420
-```
-
-Outside Tauri the app loads `src/mock.ts`, a sample backend. Add `?data=empty` to see the first
-run. To preview with a real library, dump a scan and put it at `.dev/library.json` (git-ignored):
-
-```sh
-cd src-tauri
-STARING_TEST_SCAN_DIR=~/code STARING_TEST_SCAN_OUTPUT=../.dev/library.json \
-  cargo test scans_real_directory -- --nocapture
-```
-
 Checks:
 
 ```sh
@@ -137,7 +122,11 @@ Frontend (`src`):
 - `library.ts` defines the smart views, facets, grouping, sorting and dashboard statistics.
 - `components/` has the sidebar, list, detail pane, overview, stars, palette and dialogs;
   `charts.tsx` draws the sparklines, activity chart and pulse heatmap.
-- `api.ts` wraps the Tauri commands; `mock.ts` stands in for them in a browser.
+- `api.ts` wraps the Tauri commands and events.
+
+The webview runs under a strict Content Security Policy (`src-tauri/tauri.conf.json`): only the
+bundled scripts run, and README HTML is sanitized before display. The webview can read local files
+only inside scanned folders.
 
 ## GitHub tokens
 

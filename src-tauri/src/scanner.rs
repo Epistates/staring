@@ -1483,38 +1483,4 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&directory);
     }
-
-    #[test]
-    fn scans_real_directory_when_requested() {
-        let Ok(root) = std::env::var("STARING_TEST_SCAN_DIR") else {
-            return;
-        };
-        let started = std::time::Instant::now();
-        let context = ScanContext {
-            now: crate::store::now_secs(),
-            ..ScanContext::default()
-        };
-        let analyses = scan_roots(&[PathBuf::from(&root)], &context, |_, _, _| {});
-        println!(
-            "scanned {} repos in {:?}",
-            analyses.len(),
-            started.elapsed()
-        );
-        if let Ok(output) = std::env::var("STARING_TEST_SCAN_OUTPUT") {
-            let summaries: Vec<&RepoSummary> =
-                analyses.iter().map(|analysis| &analysis.summary).collect();
-            fs::write(output, serde_json::to_vec(&summaries).unwrap()).unwrap();
-        }
-        for analysis in analyses.iter().take(12) {
-            let repo = &analysis.summary;
-            println!(
-                "{} | {:?} | {:?} | mine={} | year={}",
-                repo.name,
-                repo.primary_language,
-                repo.frameworks,
-                repo.mine,
-                repo.activity.iter().sum::<u32>()
-            );
-        }
-    }
 }
