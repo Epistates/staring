@@ -563,24 +563,24 @@ async function runGit(operation: "pull" | "fetch", paths: string[], repos: RepoS
     done += 1;
     emit("git-sync-progress", { done, total: paths.length, current: name });
     if (!repo?.remote) {
-      results.push({ path, name, state: "skipped", message: "No remote configured.", from: null, to: null, status: null });
+      results.push({ path, name, state: "skipped", message: `${name}: no remote configured.`, from: null, to: null, status: null });
       continue;
     }
     if (operation === "pull") {
       if (repo.gitStatus.dirty) {
-        results.push({ path, name, state: "skipped", message: "Uncommitted changes; pull skipped to protect them.", from: null, to: null, status: repo.gitStatus });
+        results.push({ path, name, state: "skipped", message: `${name}: uncommitted local changes.`, from: null, to: null, status: repo.gitStatus });
       } else if (repo.gitStatus.behind > 0) {
         repo.gitStatus = { ...repo.gitStatus, behind: 0 };
-        results.push({ path, name, state: "updated", message: "Fast-forwarded.", from: "a1b2c3d", to: "e4f5a6b", status: repo.gitStatus });
+        results.push({ path, name, state: "updated", message: `${name}: fast-forwarded successfully.`, from: "a1b2c3d", to: "e4f5a6b", status: repo.gitStatus });
       } else {
-        results.push({ path, name, state: "upToDate", message: "Already up to date.", from: null, to: null, status: repo.gitStatus });
+        results.push({ path, name, state: "upToDate", message: `${name}: already up to date.`, from: null, to: null, status: repo.gitStatus });
       }
     } else if (repo.gitStatus.behind > 0) {
-      results.push({ path, name, state: "incoming", message: `${repo.gitStatus.behind} commits to pull.`, from: null, to: null, status: repo.gitStatus });
+      results.push({ path, name, state: "incoming", message: `${name}: ${repo.gitStatus.behind} new ${repo.gitStatus.behind === 1 ? "commit" : "commits"} on origin/main.`, from: null, to: null, status: repo.gitStatus });
     } else if (repo.name.length % 13 === 0) {
-      results.push({ path, name, state: "failed", message: "Authentication failed for remote 'origin'.", from: null, to: null, status: null });
+      results.push({ path, name, state: "failed", message: `${name}: Git authentication failed. Check the credentials for origin.`, from: null, to: null, status: null });
     } else {
-      results.push({ path, name, state: "upToDate", message: "Up to date.", from: null, to: null, status: repo.gitStatus });
+      results.push({ path, name, state: "upToDate", message: `${name}: up to date with origin/main.`, from: null, to: null, status: repo.gitStatus });
     }
   }
   return gitReport(operation, results);

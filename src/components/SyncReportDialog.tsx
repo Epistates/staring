@@ -12,6 +12,13 @@ const STATES: Record<GitSyncState, { label: string; icon: typeof Check; tone: st
   failed: { label: "Failed", icon: AlertTriangle, tone: "danger" },
 };
 
+/** The backend prefixes messages with the repository name, which the row already shows. */
+export function resultDetail(result: GitSyncResult): string {
+  const prefix = `${result.name}: `;
+  const detail = result.message.startsWith(prefix) ? result.message.slice(prefix.length) : result.message;
+  return detail.charAt(0).toUpperCase() + detail.slice(1);
+}
+
 const ORDER: GitSyncState[] = ["failed", "skipped", "incoming", "updated", "upToDate"];
 
 export function SyncReportDialog({
@@ -117,7 +124,7 @@ export function SyncReportDialog({
           results.map((result: GitSyncResult) => {
             const meta = STATES[result.state];
             return (
-              <li key={result.path} className={cx("result-row", `tone-${meta.tone}`)}>
+              <li key={result.path} className={cx("result-row", `tone-${meta.tone}`)} title={result.message}>
                 <meta.icon size={14} className="result-icon" />
                 <button
                   type="button"
@@ -131,7 +138,7 @@ export function SyncReportDialog({
                   {result.name}
                 </button>
                 <span className="result-state">{meta.label}</span>
-                <p>{result.message}</p>
+                {result.state !== "upToDate" && <p>{resultDetail(result)}</p>}
               </li>
             );
           })

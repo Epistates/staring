@@ -8,6 +8,7 @@ import {
   uncountedWeeks,
   weekStart,
 } from "../src/activity";
+import { resultDetail } from "../src/components/SyncReportDialog";
 import { withoutLeadingTitle } from "../src/markdown";
 import { baseName, dirName, displayPath, isWithinRoot, resolveRelative, rootForPath } from "../src/paths";
 
@@ -84,5 +85,25 @@ describe("README titles", () => {
     const markdown = "# A faster way to ship\n\nBody";
     expect(withoutLeadingTitle(markdown, "my-tool")).toBe(markdown);
     expect(withoutLeadingTitle("Intro paragraph.\n\n# my-tool", "my-tool")).toBe("Intro paragraph.\n\n# my-tool");
+  });
+});
+
+describe("resultDetail", () => {
+  const base = { path: "/code/tallow", name: "tallow", from: null, to: null, status: null };
+
+  test("drops the repository name the row already shows", () => {
+    expect(resultDetail({ ...base, state: "upToDate", message: "tallow: up to date with origin/main." })).toBe(
+      "Up to date with origin/main.",
+    );
+    expect(resultDetail({ ...base, state: "failed", message: "tallow: Git authentication failed. Check origin." })).toBe(
+      "Git authentication failed. Check origin.",
+    );
+  });
+
+  test("keeps messages that do not start with the name", () => {
+    expect(resultDetail({ ...base, state: "skipped", message: "Another repository uses this folder." })).toBe(
+      "Another repository uses this folder.",
+    );
+    expect(resultDetail({ ...base, state: "skipped", message: "tallowed: something" })).toBe("Tallowed: something");
   });
 });

@@ -1082,14 +1082,16 @@ function App() {
             {library.lastScanAt ? `Scanned ${timeAgo(library.lastScanAt)}` : library.loaded ? "" : "Loading…"}
           </span>
         )}
-        <span className="status-actions">
-          <button type="button" className="status-link" onClick={fetchAll} disabled={libraryRepos.length === 0} title="Fetch every remote (doesn't change working trees)">
-            Fetch
-          </button>
-          <button type="button" className="status-link" onClick={pullAll} disabled={libraryRepos.length === 0} title="Fast-forward every clean branch that tracks an upstream">
-            Pull
-          </button>
-        </span>
+        {libraryRepos.length > 0 && (
+          <span className="status-actions">
+            <button type="button" className="status-link" onClick={fetchAll} title="Fetch every remote (doesn't change working trees)">
+              Fetch
+            </button>
+            <button type="button" className="status-link" onClick={pullAll} title="Fast-forward every clean branch that tracks an upstream">
+              Pull
+            </button>
+          </span>
+        )}
       </div>
     );
   })();

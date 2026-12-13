@@ -231,6 +231,7 @@ export function Sidebar(props: SidebarProps) {
           )}
         </Section>
 
+        {props.recentRoots.length > 0 && (
         <Section title="Needs attention" collapsible>
           {ATTENTION_VIEWS.map((item) => {
             const count = counts[item.id as SmartViewId] ?? 0;
@@ -249,6 +250,7 @@ export function Sidebar(props: SidebarProps) {
             );
           })}
         </Section>
+        )}
 
         <Section
           title="Folders"
