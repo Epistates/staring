@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Check, ExternalLink, Eye, EyeOff, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { formatDate } from "../format";
-import type { Density, GitHubUser, InstalledApps, Settings, SettingsPatch } from "../types";
+import { PLATFORM, withShortcut } from "../platform";
+import type { AppChoice, Density, GitHubUser, InstalledApps, Settings, SettingsPatch } from "../types";
 import { Button, Modal } from "./ui";
 
 function Field({
@@ -26,6 +27,78 @@ function Field({
         {help && <p className="field-help">{help}</p>}
       </div>
     </div>
+  );
+}
+
+const OTHER = "\u0000other";
+
+const CUSTOM_HELP =
+  PLATFORM === "macos"
+    ? "The application's name, as in the Applications folder."
+    : "A command. Staring runs it in the repository folder and adds the folder as the last argument.";
+
+/**
+ * Chooses an installed editor or terminal, or names another one: an
+ * application on macOS, a command elsewhere.
+ */
+function AppPicker({
+  id,
+  kind,
+  choices,
+  value,
+  onChange,
+  example,
+}: {
+  id: string;
+  kind: string;
+  choices: AppChoice[] | undefined;
+  value: string;
+  onChange: (value: string) => void;
+  /** An example for the field's placeholder: an app name on macOS, a command elsewhere. */
+  example: { macos: string; other: string };
+}) {
+  const [otherChosen, setOtherChosen] = useState(false);
+  const loaded = choices !== undefined;
+  const known = !value || (choices ?? []).some((choice) => choice.id === value);
+  const other = otherChosen || (loaded && !known);
+  return (
+    <>
+      <select
+        id={id}
+        value={other ? OTHER : value}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          setOtherChosen(next === OTHER);
+          onChange(next === OTHER ? "" : next);
+        }}
+      >
+        <option value="">Automatic</option>
+        {!loaded && value && <option value={value}>{value}</option>}
+        {(choices ?? []).map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+        <option value={OTHER}>Other…</option>
+      </select>
+      {other && (
+        <>
+          <div className="input-group">
+            <input
+              type="text"
+              aria-label={PLATFORM === "macos" ? `${kind} application` : `${kind} command`}
+              value={value}
+              onChange={(event) => onChange(event.currentTarget.value)}
+              placeholder={PLATFORM === "macos" ? example.macos : example.other}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+          </div>
+          <p className="field-help">{CUSTOM_HELP}</p>
+        </>
+      )}
+    </>
   );
 }
 
@@ -75,8 +148,8 @@ export function SettingsDialog({
       const patch: SettingsPatch = {
         keepSynced,
         syncIntervalHours,
-        editor: editor || null,
-        terminal: terminal || null,
+        editor: editor.trim() || null,
+        terminal: terminal.trim() || null,
         density,
       };
       if (tokenChanged) patch.githubToken = nextToken;
@@ -136,22 +209,6 @@ export function SettingsDialog({
     }
   }
 
-  const appOptions = (choices: InstalledApps["editors"] | undefined, current: string) => {
-    const list = choices ?? [];
-    const known = list.some((choice) => choice.id === current);
-    return (
-      <>
-        <option value="">Automatic</option>
-        {current && !known && <option value={current}>{current}</option>}
-        {list.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.label}
-          </option>
-        ))}
-      </>
-    );
-  };
-
   return (
     <Modal
       title="Settings"
@@ -174,16 +231,26 @@ export function SettingsDialog({
         <Field
           label="Editor"
           htmlFor="settings-editor"
-          help={apps && apps.editors.length === 0 ? "No known editors found in Applications." : "Used by Open in Editor (⌘E)."}
+          help={apps && apps.editors.length === 0 ? "No known editors found." : `${withShortcut("Used by Open in Editor", "⌘E")}.`}
         >
-          <select id="settings-editor" value={editor} onChange={(event) => setEditor(event.currentTarget.value)}>
-            {appOptions(apps?.editors, editor)}
-          </select>
+          <AppPicker
+            id="settings-editor"
+            choices={apps?.editors}
+            value={editor}
+            onChange={setEditor}
+            kind="Editor"
+            example={{ macos: "MacVim", other: "emacs" }}
+          />
         </Field>
-        <Field label="Terminal" htmlFor="settings-terminal" help="Used by Open in Terminal (⌘T).">
-          <select id="settings-terminal" value={terminal} onChange={(event) => setTerminal(event.currentTarget.value)}>
-            {appOptions(apps?.terminals, terminal)}
-          </select>
+        <Field label="Terminal" htmlFor="settings-terminal" help={`${withShortcut("Used by Open in Terminal", "⌘T")}.`}>
+          <AppPicker
+            id="settings-terminal"
+            choices={apps?.terminals}
+            value={terminal}
+            onChange={setTerminal}
+            kind="Terminal"
+            example={{ macos: "Rio", other: "alacritty --working-directory" }}
+          />
         </Field>
         <Field label="List density">
           <div className="segmented" role="radiogroup" aria-label="List density">

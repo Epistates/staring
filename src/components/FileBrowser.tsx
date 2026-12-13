@@ -12,7 +12,7 @@ import {
 import { api } from "../api";
 import { formatBytes } from "../format";
 import type { MarkdownContext } from "../markdown";
-import { baseName, dirName } from "../paths";
+import { baseName, dirName, relativeTo } from "../paths";
 import type { FileContent, FileEntry } from "../types";
 import { ReadmeView } from "./ReadmeView";
 import { EmptyState, IconButton, Spinner, cx } from "./ui";
@@ -243,7 +243,7 @@ export function FileBrowser({
           <>
             <div className="file-preview-header">
               <span className="mono" title={selected}>
-                {selected.startsWith(`${rootPath}/`) ? selected.slice(rootPath.length + 1) : selected}
+                {relativeTo(selected, rootPath) || selected}
               </span>
               {size !== null && <span className="faint">{formatBytes(size)}</span>}
               <IconButton icon={FileCode} label="Open with default app" size={13} onClick={() => api.openPath(selected)} />

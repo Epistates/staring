@@ -2,14 +2,16 @@
  *
  * Light: warm paper with a deep teal accent. Dark: blue-black with a bright
  * teal. Fraunces sets the few large titles; everything else uses the system
- * UI face so the app reads as native macOS. Status colors are reserved for
+ * UI face so the app reads as native on macOS, Windows and Linux. Status colors are reserved for
  * repository state and always pair with an icon or a label.
  */
 
 :root {
-  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, Cantarell, Ubuntu, "Noto Sans", "Helvetica Neue", sans-serif;
   --font-display: "Fraunces Variable", "Iowan Old Style", Georgia, serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas,
+    "DejaVu Sans Mono", "Liberation Mono", monospace;
 
   --bg: #f7f6f2;
   --bg-sidebar: #eeece6;
@@ -68,6 +70,18 @@
   --radius: 8px;
 
   color-scheme: light dark;
+}
+
+/* Windows and Linux draw classic, always-visible scrollbars; keep them slim
+   and in the palette. macOS keeps its native overlay scrollbars.
+   :where() keeps specificity at zero so rules like `.tabs` still win.
+   `scrollbar-width` does not inherit, so it applies to every element. */
+:where(:root:not([data-platform="macos"])) {
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+:where(:root:not([data-platform="macos"])) * {
+  scrollbar-width: thin;
 }
 
 @media (prefers-color-scheme: dark) {

@@ -18,7 +18,7 @@ import {
   pulseRows,
   type SmartViewId,
 } from "../library";
-import { baseName, displayPath } from "../paths";
+import { baseName, displayPath, isWithinRoot } from "../paths";
 import type { RepoSummary } from "../types";
 import { ActivityChart, CountBars, PulseHeatmap } from "./charts";
 import type { ViewId } from "./Sidebar";
@@ -140,7 +140,7 @@ export function Overview({
       roots.map((root) => ({
         name: baseName(root),
         path: root,
-        count: repos.filter((repo) => repo.path === root || repo.path.startsWith(`${root}/`)).length,
+        count: repos.filter((repo) => isWithinRoot(repo.path, root)).length,
       })),
     [repos, roots],
   );

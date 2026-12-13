@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowLeft, ExternalLink, FolderOpen } from "lucide-react";
 import { api } from "../api";
 import { baseName, displayPath } from "../paths";
+import { revealLabel } from "../platform";
 import { FileView } from "./FileBrowser";
 import { Button, IconButton, Modal } from "./ui";
 
@@ -36,7 +37,7 @@ export function FilePreview({
       footer={
         <>
           <Button icon={FolderOpen} onClick={() => api.revealPath(current)}>
-            Reveal in Finder
+            {revealLabel()}
           </Button>
           <Button icon={ExternalLink} onClick={() => api.openPath(current)}>
             Open with default app

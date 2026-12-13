@@ -52,6 +52,7 @@ import {
   type RepoGroup,
 } from "./library";
 import { baseName, displayPath, isWithinRoot, rootForPath } from "./paths";
+import { revealLabel } from "./platform";
 import { localSearchFields, rankItems } from "./search";
 import type {
   Density,
@@ -677,7 +678,9 @@ function App() {
   );
 
   const editorName = useMemo(() => {
-    const chosen = settings?.editor ?? apps?.editors[0]?.label;
+    const chosen = settings?.editor
+      ? (apps?.editors.find((editor) => editor.id === settings.editor)?.label ?? settings.editor)
+      : apps?.editors[0]?.label;
     return chosen ? shortAppName(chosen) : "Editor";
   }, [apps, settings?.editor]);
 
@@ -687,7 +690,7 @@ function App() {
       return [
         { id: "editor", label: `Open in ${editorName}`, icon: Code2, shortcut: "⌘E", onSelect: () => actions.openEditor(repo.path) },
         { id: "terminal", label: "Open in Terminal", icon: SquareTerminal, shortcut: "⌘T", onSelect: () => actions.openTerminal(repo.path) },
-        { id: "reveal", label: "Reveal in Finder", icon: FolderOpen, shortcut: "⇧⌘R", onSelect: () => actions.reveal(repo.path) },
+        { id: "reveal", label: revealLabel(), icon: FolderOpen, shortcut: "⇧⌘R", onSelect: () => actions.reveal(repo.path) },
         ...(web
           ? [{ id: "web", label: web.includes("github.com") ? "Open on GitHub" : "Open remote", icon: web.includes("github.com") ? Github : Globe, onSelect: () => openUrl(web) }]
           : []),
@@ -991,7 +994,7 @@ function App() {
       commands.unshift(
         { id: "repo-editor", section: repo.name, label: `Open in ${editorName}`, icon: Code2, shortcut: "⌘E", run: () => actions.openEditor(repo.path) },
         { id: "repo-terminal", section: repo.name, label: "Open in Terminal", icon: SquareTerminal, shortcut: "⌘T", run: () => actions.openTerminal(repo.path) },
-        { id: "repo-reveal", section: repo.name, label: "Reveal in Finder", icon: FolderOpen, shortcut: "⇧⌘R", run: () => actions.reveal(repo.path) },
+        { id: "repo-reveal", section: repo.name, label: revealLabel(), icon: FolderOpen, shortcut: "⇧⌘R", run: () => actions.reveal(repo.path) },
         ...(web ? [{ id: "repo-web", section: repo.name, label: "Open remote in browser", icon: Globe, run: () => openUrl(web) }] : []),
         { id: "repo-pull", section: repo.name, label: "Pull", icon: ArrowDownToLine, run: () => actions.pull(repo), disabled: !repo.gitStatus.hasUpstream || Boolean(gitTask) },
         { id: "repo-fetch", section: repo.name, label: "Fetch", icon: RefreshCw, run: () => actions.fetch(repo), disabled: !repo.remote || Boolean(gitTask) },

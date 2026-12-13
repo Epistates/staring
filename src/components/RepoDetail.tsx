@@ -32,7 +32,8 @@ import { formatCount, formatDate, formatNumber, plural, timeAgo } from "../forma
 import { highlightText } from "../highlight";
 import { githubUrl, remoteWebUrl } from "../library";
 import { withoutLeadingTitle, type MarkdownContext } from "../markdown";
-import { dirName, displayPath } from "../paths";
+import { dirName, displayPath, joinPath } from "../paths";
+import { revealLabel, withShortcut } from "../platform";
 import type { FileChange, RepoDetails, RepoSummary } from "../types";
 import { ActivityChart, SegmentedBar } from "./charts";
 import { FileBrowser } from "./FileBrowser";
@@ -439,7 +440,7 @@ function HistoryTab({ repo, actions }: { repo: RepoDetails; actions: RepoActions
               <li key={`${change.kind}:${change.path}`}>
                 <button
                   type="button"
-                  onClick={() => actions.previewFile(`${repo.path}/${change.path}`)}
+                  onClick={() => actions.previewFile(joinPath(repo.path, change.path))}
                   disabled={change.kind === "deleted" || change.path.endsWith("/")}
                   title={change.path}
                 >
@@ -675,11 +676,11 @@ export function RepoDetail({
             </button>
           </div>
           <div className="detail-actions">
-            <Button variant="primary" icon={Code2} onClick={() => actions.openEditor(summary.path)} title={`Open in ${editorName} (⌘E)`}>
+            <Button variant="primary" icon={Code2} onClick={() => actions.openEditor(summary.path)} title={withShortcut(`Open in ${editorName}`, "⌘E")}>
               {editorName}
             </Button>
-            <IconButton icon={SquareTerminal} label="Open in terminal (⌘T)" onClick={() => actions.openTerminal(summary.path)} />
-            <IconButton icon={FolderOpen} label="Reveal in Finder (⌘⇧R)" onClick={() => actions.reveal(summary.path)} />
+            <IconButton icon={SquareTerminal} label={withShortcut("Open in terminal", "⌘T")} onClick={() => actions.openTerminal(summary.path)} />
+            <IconButton icon={FolderOpen} label={withShortcut(revealLabel(), "⇧⌘R")} onClick={() => actions.reveal(summary.path)} />
             {web && <IconButton icon={web.includes("github.com") ? Github : Globe} label="Open remote in browser" onClick={() => actions.openUrl(web)} />}
             <MenuButton
               icon={MoreHorizontal}

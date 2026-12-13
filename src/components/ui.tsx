@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
+import { formatShortcut } from "../platform";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -59,7 +60,7 @@ export function Button({
     <button type="button" className={cx("button", `button-${variant}`, className)} {...props}>
       {busy ? <Spinner size={13} /> : Icon ? <Icon size={14} strokeWidth={1.75} /> : null}
       {children && <span>{children}</span>}
-      {shortcut && <Kbd>{shortcut}</Kbd>}
+      {shortcut && <Kbd>{formatShortcut(shortcut)}</Kbd>}
     </button>
   );
 }
@@ -313,7 +314,7 @@ export function Menu({
               ) : null}
             </span>
             <span className="menu-label">{entry.label}</span>
-            {entry.shortcut && <span className="menu-shortcut">{entry.shortcut}</span>}
+            {entry.shortcut && <span className="menu-shortcut">{formatShortcut(entry.shortcut)}</span>}
           </button>
         );
       })}

@@ -10,7 +10,17 @@ import {
 } from "../src/activity";
 import { resultDetail } from "../src/components/SyncReportDialog";
 import { withoutLeadingTitle } from "../src/markdown";
-import { baseName, dirName, displayPath, isWithinRoot, resolveRelative, rootForPath } from "../src/paths";
+import {
+  baseName,
+  dirName,
+  displayPath,
+  isWithinRoot,
+  joinPath,
+  relativeTo,
+  resolveRelative,
+  rootForPath,
+} from "../src/paths";
+import { detectPlatform, formatShortcut, revealLabel, withShortcut } from "../src/platform";
 
 // Sunday 2026-12-13 12:00 UTC; its week starts Monday 2026-12-07 (matches the Rust tests).
 const NOW = 1_797_163_200;
@@ -70,6 +80,62 @@ describe("paths", () => {
     expect(resolveRelative("/work/app/docs", "../README.md#usage")).toBe("/work/app/README.md");
     expect(resolveRelative("/work/app", "./img/My%20Shot.png?raw=1")).toBe("/work/app/img/My Shot.png");
     expect(resolveRelative("/a", "../../../etc")).toBe("/etc");
+  });
+
+  test("handles Windows drive and UNC paths", () => {
+    expect(isWithinRoot("C:\\work\\app", "C:\\work")).toBe(true);
+    expect(isWithinRoot("c:\\Work\\app", "C:\\work")).toBe(true);
+    expect(isWithinRoot("C:\\workshop\\app", "C:\\work")).toBe(false);
+    expect(isWithinRoot("D:\\app", "C:\\")).toBe(false);
+    expect(isWithinRoot("C:\\app", "C:\\")).toBe(true);
+    expect(rootForPath("C:\\work\\clients\\app", ["C:\\work", "C:\\work\\clients"])).toBe("C:\\work\\clients");
+    expect(baseName("C:\\work\\app")).toBe("app");
+    expect(dirName("C:\\work\\app\\README.md")).toBe("C:\\work\\app");
+    expect(dirName("C:\\README.md")).toBe("C:\\");
+    expect(dirName("\\\\server\\share\\app\\README.md")).toBe("\\\\server\\share\\app");
+    expect(displayPath("C:\\Users\\someone\\work\\app")).toBe("~\\work\\app");
+    expect(displayPath("D:\\work\\app")).toBe("D:\\work\\app");
+    expect(displayPath("/home/someone/work")).toBe("~/work");
+  });
+
+  test("resolves README references on Windows without losing the drive", () => {
+    expect(resolveRelative("C:\\work\\app", "docs/guide.md")).toBe("C:\\work\\app\\docs\\guide.md");
+    expect(resolveRelative("C:\\work\\app\\docs", "../img/a.png")).toBe("C:\\work\\app\\img\\a.png");
+    expect(resolveRelative("C:\\a", "../../../etc")).toBe("C:\\etc");
+    expect(resolveRelative("\\\\server\\share\\app", "../../x.png")).toBe("\\\\server\\share\\x.png");
+  });
+
+  test("joins and relativizes Git paths", () => {
+    expect(joinPath("/work/app", "src/main.rs")).toBe("/work/app/src/main.rs");
+    expect(joinPath("/work/app/", "src/main.rs")).toBe("/work/app/src/main.rs");
+    expect(joinPath("C:\\work\\app", "src/main.rs")).toBe("C:\\work\\app\\src\\main.rs");
+    expect(relativeTo("/work/app/src/main.rs", "/work/app")).toBe("src/main.rs");
+    expect(relativeTo("C:\\work\\app\\src\\main.rs", "C:\\work\\app")).toBe("src/main.rs");
+    expect(relativeTo("/elsewhere/a", "/work")).toBeNull();
+    expect(relativeTo("/work/app", "/work/app")).toBe("");
+  });
+});
+
+describe("platform", () => {
+  test("detects the platform from the webview user agent", () => {
+    expect(detectPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")).toBe("macos");
+    expect(detectPlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0")).toBe("windows");
+    expect(detectPlatform("Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15")).toBe("linux");
+  });
+
+  test("formats shortcuts for each platform", () => {
+    expect(formatShortcut("⇧⌘R", "macos")).toBe("⇧⌘R");
+    expect(formatShortcut("⇧⌘R", "windows")).toBe("Ctrl+Shift+R");
+    expect(formatShortcut("⌘K", "linux")).toBe("Ctrl+K");
+    expect(formatShortcut("⌘,", "linux")).toBe("Ctrl+,");
+    expect(formatShortcut("/", "windows")).toBe("/");
+    expect(withShortcut("Settings", "⌘,", "windows")).toBe("Settings (Ctrl+,)");
+  });
+
+  test("names the file manager", () => {
+    expect(revealLabel("macos")).toBe("Reveal in Finder");
+    expect(revealLabel("windows")).toBe("Show in File Explorer");
+    expect(revealLabel("linux")).toBe("Show in Files");
   });
 });
 

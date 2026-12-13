@@ -4,6 +4,7 @@ import { FolderGit2, Search } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { timeAgo } from "../format";
 import { highlightText } from "../highlight";
+import { formatShortcut } from "../platform";
 import { rankItems } from "../search";
 import type { RepoSummary } from "../types";
 import { LanguageDot, cx } from "./ui";
@@ -171,7 +172,7 @@ export function CommandPalette({
                       </span>
                       <span className="palette-label">{highlightText(entry.command.label, query)}</span>
                       <span className="palette-detail" />
-                      {entry.command.shortcut && <span className="palette-meta kbd-group">{entry.command.shortcut}</span>}
+                      {entry.command.shortcut && <span className="palette-meta kbd-group">{formatShortcut(entry.command.shortcut)}</span>}
                     </>
                   )}
                 </button>

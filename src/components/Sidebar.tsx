@@ -29,6 +29,7 @@ import type { LucideIcon } from "lucide-react";
 import { formatCount, formatNumber } from "../format";
 import type { CountedName, Facets, SmartViewId } from "../library";
 import { baseName, displayPath } from "../paths";
+import { revealLabel, withShortcut } from "../platform";
 import { IconButton, LanguageDot, Menu, cx, type MenuEntry } from "./ui";
 
 export type ViewId = SmartViewId | "overview" | "stars";
@@ -194,7 +195,7 @@ export function Sidebar(props: SidebarProps) {
       onSelect: () => props.onToggleRoot(root),
     },
     { id: "only", label: "Show only this folder", icon: Folders, onSelect: () => props.onOnlyRoot(root) },
-    { id: "reveal", label: "Reveal in Finder", icon: FolderPlus, onSelect: () => props.onRevealRoot(root) },
+    { id: "reveal", label: revealLabel(), icon: FolderPlus, onSelect: () => props.onRevealRoot(root) },
     "separator",
     { id: "forget", label: "Forget folder", icon: Trash2, danger: true, onSelect: () => props.onForgetRoot(root) },
   ];
@@ -203,8 +204,8 @@ export function Sidebar(props: SidebarProps) {
     <aside className="sidebar">
       <div className="sidebar-titlebar" data-tauri-drag-region>
         <div className="sidebar-tools">
-          <IconButton icon={Command} label="Command palette (⌘K)" onClick={props.onOpenPalette} size={14} />
-          <IconButton icon={Settings} label="Settings (⌘,)" onClick={props.onOpenSettings} size={14} />
+          <IconButton icon={Command} label={withShortcut("Command palette", "⌘K")} onClick={props.onOpenPalette} size={14} />
+          <IconButton icon={Settings} label={withShortcut("Settings", "⌘,")} onClick={props.onOpenSettings} size={14} />
         </div>
       </div>
       <div className="brand" data-tauri-drag-region>
@@ -258,7 +259,7 @@ export function Sidebar(props: SidebarProps) {
           action={
             <span className="nav-section-actions">
               <IconButton icon={Download} label="Clone repositories…" onClick={props.onClone} size={13} />
-              <IconButton icon={Plus} label="Add folder… (⌘O)" onClick={props.onAddRoot} size={13} />
+              <IconButton icon={Plus} label={withShortcut("Add folder…", "⌘O")} onClick={props.onAddRoot} size={13} />
             </span>
           }
         >
