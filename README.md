@@ -1,6 +1,7 @@
 # Staring
 
-A local-first macOS app for making sense of a folder full of git repositories.
+A local-first desktop app for macOS, Windows and Linux that makes sense of a folder full of git
+repositories.
 
 Point Staring at the folders where you keep projects. It finds every repository inside and shows
 what each one is, how active it has been, and what needs your attention: uncommitted work,
@@ -40,8 +41,9 @@ searches README text, listing README-only matches with the matching passage.
   ahead/behind counts, and remotes.
 - *Dependencies*: manifest details and dependency lists.
 
-Open a repository in your editor or terminal (both configurable), reveal it in Finder, or open its
-remote in the browser.
+Open a repository in your editor or terminal, show it in the file manager (Finder, File Explorer
+or Files), or open its remote in the browser. Settings lists the editors and terminals installed on
+this computer and accepts any other application (macOS) or command (Windows and Linux).
 
 **Command palette.** `⌘K` jumps to any repository or runs any command.
 
@@ -64,6 +66,9 @@ instantly on launch and refreshes in the background.
 
 ## Keyboard
 
+Shortcuts are listed with macOS keys. On Windows and Linux, use `Ctrl` for `⌘`; the app shows
+each shortcut in your platform's notation.
+
 | Keys | Action |
 | --- | --- |
 | `⌘K` | Command palette |
@@ -72,7 +77,7 @@ instantly on launch and refreshes in the background.
 | `Esc` | Clear the search |
 | `⌘E` | Open in editor |
 | `⌘T` | Open in terminal |
-| `⇧⌘R` | Reveal in Finder |
+| `⇧⌘R` | Show in the file manager |
 | `⌘1`–`⌘4` | Overview, Files, History, Dependencies tabs |
 | `⌘O` | Add a folder |
 | `⌘R` | Rescan all folders |
@@ -86,6 +91,18 @@ Double-click a repository to open it in your editor; right-click for more action
 bun install
 bun run tauri dev
 ```
+
+Platform prerequisites are Tauri's (<https://v2.tauri.app/start/prerequisites/>): Xcode Command
+Line Tools on macOS; the MSVC build tools and WebView2 (included in Windows 11) on Windows; and
+WebKitGTK 4.1 on Linux, for example on Debian or Ubuntu:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+```
+
+`bun run tauri build` produces a `.dmg` on macOS, MSI and NSIS installers on Windows, and `.deb`,
+`.rpm` and AppImage packages on Linux. CI (`.github/workflows/ci.yml`) runs the checks below on
+all three platforms and builds the installers on `main`.
 
 Checks:
 
@@ -110,7 +127,9 @@ Backend (`src-tauri/src`):
 - `git_sync.rs` runs fetches, fast-forward pulls and clones through the `git` CLI.
 - `github.rs` is the GitHub client with ETag/TTL caching and offline fallback.
 - `readme_index.rs` keeps README text in memory for full-text search.
-- `launch.rs` opens repositories in Finder, editors and terminals.
+- `launch.rs` opens repositories in the file manager, editors and terminals, with a catalog of
+  known editors and terminals for each platform.
+- `process.rs` starts helper programs without flashing console windows on Windows.
 - `store.rs` persists settings, tags, the library cache and the GitHub cache in the app data
   folder, writing atomically.
 - `commands.rs` exposes all of this to the frontend as Tauri commands and progress events.
@@ -123,6 +142,8 @@ Frontend (`src`):
 - `components/` has the sidebar, list, detail pane, overview, stars, palette and dialogs;
   `charts.tsx` draws the sparklines, activity chart and pulse heatmap.
 - `api.ts` wraps the Tauri commands and events.
+- `platform.ts` adapts shortcut notation and file manager names to the platform; `paths.ts`
+  handles POSIX, drive and UNC paths.
 
 The webview runs under a strict Content Security Policy (`src-tauri/tauri.conf.json`): only the
 bundled scripts run, and README HTML is sanitized before display. The webview can read local files
@@ -136,6 +157,6 @@ rate limit is low. Stars need a token. Tokens are stored in Staring's applicatio
 
 ## Git credentials
 
-Fetch, pull and clone use the installed `git` and your existing SSH agent, credential helper or
-`gh` setup. Staring never puts credentials in URLs and disables terminal prompts, so configure
+Fetch, pull and clone use the installed `git` (Git for Windows on Windows) and your existing SSH
+agent, credential helper (such as Git Credential Manager) or `gh` setup. Staring never puts credentials in URLs and disables terminal prompts, so configure
 credentials before working with private repositories.
