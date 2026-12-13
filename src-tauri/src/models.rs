@@ -1,4 +1,7 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Number of weekly buckets in a repository's activity histogram.
+pub const ACTIVITY_WEEKS: usize = 52;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +42,7 @@ pub struct CommitInfo {
     pub timestamp: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GitRepoStatus {
     pub dirty: bool,
@@ -49,6 +52,14 @@ pub struct GitRepoStatus {
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+    /// Tracked files with staged or unstaged changes.
+    #[serde(default)]
+    pub changes: u32,
+    /// Untracked files and folders (folders count once).
+    #[serde(default)]
+    pub untracked: u32,
+    #[serde(default)]
+    pub stashes: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -76,6 +87,19 @@ pub struct RepoSummary {
     pub stars: Option<u32>,
     pub is_starred: bool,
     pub github: Option<GitHubRepo>,
+    /// Commits per week, oldest first. The last bucket is the week that
+    /// starts at `activity_week`.
+    #[serde(default)]
+    pub activity: Vec<u32>,
+    /// Unix seconds of the Monday 00:00 UTC that starts the last activity bucket.
+    #[serde(default)]
+    pub activity_week: i64,
+    /// Whether recent history contains commits by the user's Git identity.
+    #[serde(default)]
+    pub mine: bool,
+    /// Unix seconds when this summary was produced.
+    #[serde(default)]
+    pub scanned_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -100,12 +124,58 @@ pub struct ManifestInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct CommitEntry {
+    pub id: String,
+    pub summary: String,
+    pub author: String,
+    pub timestamp: i64,
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// One of `modified`, `added`, `deleted`, `renamed`, `typechange`,
+    /// `untracked`, or `conflicted`.
+    pub kind: String,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchInfo {
+    pub name: String,
+    pub current: bool,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub timestamp: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteInfo {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoDetails {
     #[serde(flatten)]
     pub summary: RepoSummary,
     pub readme_markdown: Option<String>,
     pub manifest_info: Option<ManifestInfo>,
     pub file_count: u32,
+    #[serde(default)]
+    pub recent_commits: Vec<CommitEntry>,
+    #[serde(default)]
+    pub changes: Vec<FileChange>,
+    #[serde(default)]
+    pub branches: Vec<BranchInfo>,
+    #[serde(default)]
+    pub remotes: Vec<RemoteInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -201,10 +271,22 @@ pub struct Settings {
     pub last_auto_sync_at: Option<i64>,
     #[serde(default)]
     pub last_git_sync_at: Option<i64>,
+    /// Application name (macOS) or command used to open repositories in an editor.
+    #[serde(default)]
+    pub editor: Option<String>,
+    /// Terminal application name (macOS) or command.
+    #[serde(default)]
+    pub terminal: Option<String>,
+    #[serde(default = "default_density")]
+    pub density: String,
 }
 
 fn default_sync_interval_hours() -> u32 {
     24
+}
+
+fn default_density() -> String {
+    "comfortable".to_string()
 }
 
 impl Default for Settings {
@@ -214,12 +296,74 @@ impl Default for Settings {
             recent_roots: Vec::new(),
             active_roots: Vec::new(),
             last_root: None,
-            grouping: "language".to_string(),
-            sort: "name".to_string(),
+            grouping: "age".to_string(),
+            sort: "activity".to_string(),
             keep_synced: false,
             sync_interval_hours: default_sync_interval_hours(),
             last_auto_sync_at: None,
             last_git_sync_at: None,
+            editor: None,
+            terminal: None,
+            density: default_density(),
+        }
+    }
+}
+
+/// Distinguishes "field absent" (`None`) from "field set to null" (`Some(None)`).
+fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// A partial settings update. Absent fields are left unchanged, so the
+/// frontend never overwrites state it has not loaded yet (such as the
+/// remembered folders a concurrent scan just recorded).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(default, deserialize_with = "double_option")]
+    pub github_token: Option<Option<String>>,
+    pub grouping: Option<String>,
+    pub sort: Option<String>,
+    pub keep_synced: Option<bool>,
+    pub sync_interval_hours: Option<u32>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub editor: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub terminal: Option<Option<String>>,
+    pub density: Option<String>,
+}
+
+impl SettingsPatch {
+    pub fn apply(self, settings: &mut Settings) {
+        if let Some(token) = self.github_token {
+            settings.github_token = token
+                .map(|token| token.trim().to_string())
+                .filter(|token| !token.is_empty());
+        }
+        if let Some(grouping) = self.grouping {
+            settings.grouping = grouping;
+        }
+        if let Some(sort) = self.sort {
+            settings.sort = sort;
+        }
+        if let Some(keep_synced) = self.keep_synced {
+            settings.keep_synced = keep_synced;
+        }
+        if let Some(hours) = self.sync_interval_hours {
+            settings.sync_interval_hours = hours.clamp(1, 24 * 30);
+        }
+        if let Some(editor) = self.editor {
+            settings.editor = editor.filter(|value| !value.trim().is_empty());
+        }
+        if let Some(terminal) = self.terminal {
+            settings.terminal = terminal.filter(|value| !value.trim().is_empty());
+        }
+        if let Some(density) = self.density {
+            settings.density = density;
         }
     }
 }
@@ -227,6 +371,7 @@ impl Default for Settings {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
+    pub scan_id: u64,
     pub scanned: usize,
     pub found: usize,
     pub current: String,
@@ -250,8 +395,11 @@ pub struct GitHubSyncIssue {
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubSyncReport {
-    pub repos: Vec<RepoSummary>,
+    pub repos: Vec<GitHubRepo>,
     pub issues: Vec<GitHubSyncIssue>,
+    /// Set when a request failure (rate limit, authentication, network)
+    /// stopped the sync early. Repositories fetched before then are kept.
+    pub stopped: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -267,25 +415,32 @@ pub struct GitSyncProgress {
 pub struct GitSyncResult {
     pub path: String,
     pub name: String,
+    /// `updated`, `upToDate`, `incoming` (fetch found new commits),
+    /// `skipped`, or `failed`.
     pub state: String,
     pub message: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    /// Working tree and upstream state after the operation, when readable.
+    pub status: Option<GitRepoStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GitSyncReport {
+    pub operation: String,
     pub results: Vec<GitSyncResult>,
     pub updated: usize,
     pub up_to_date: usize,
+    pub incoming: usize,
     pub skipped: usize,
     pub failed: usize,
 }
 
 impl GitSyncReport {
-    pub fn from_results(results: Vec<GitSyncResult>) -> Self {
+    pub fn from_results(operation: &str, results: Vec<GitSyncResult>) -> Self {
         let mut report = Self {
+            operation: operation.to_string(),
             results,
             ..Self::default()
         };
@@ -293,6 +448,7 @@ impl GitSyncReport {
             match result.state.as_str() {
                 "updated" => report.updated += 1,
                 "upToDate" => report.up_to_date += 1,
+                "incoming" => report.incoming += 1,
                 "skipped" => report.skipped += 1,
                 _ => report.failed += 1,
             }
@@ -326,4 +482,33 @@ pub struct CloneReport {
     pub cloned: usize,
     pub skipped: usize,
     pub failed: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppChoice {
+    /// Value stored in settings and passed to the opener.
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApps {
+    pub editors: Vec<AppChoice>,
+    pub terminals: Vec<AppChoice>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadmeMatch {
+    pub id: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoLocation {
+    pub path: String,
+    pub root: String,
 }

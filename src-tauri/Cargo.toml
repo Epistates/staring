@@ -1,8 +1,8 @@
 [package]
 name = "staring"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Make sense of a folder full of git repositories"
+authors = ["Epistates, Inc."]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -18,12 +18,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2.6.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyhow = "1"
 git2 = { version = "0.20.4", default-features = false, features = ["vendored-libgit2"] }
 ignore = "0.4.23"
 regex = "1"
@@ -31,6 +30,8 @@ reqwest = { version = "0.12.28", default-features = false, features = ["json", "
 toml = "0.8.23"
 url = "2"
 walkdir = "2.5.0"
+rayon = "1.10"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -1,5 +1,6 @@
-use crate::models::{GitHubRepo, GitHubUser};
+use crate::models::{GitHubRepo, GitHubSyncIssue, GitHubSyncReport, GitHubUser};
 use crate::store::{Store, now_secs};
+use futures_util::stream::{self, StreamExt};
 use reqwest::header::{
     ACCEPT, AUTHORIZATION, ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH, USER_AGENT,
 };
@@ -10,6 +11,8 @@ use std::time::{Duration, UNIX_EPOCH};
 const REPO_TTL_SECS: i64 = 12 * 60 * 60;
 const STARRED_TTL_SECS: i64 = 30 * 60;
 const README_TTL_SECS: i64 = 24 * 60 * 60;
+/// Concurrent repository lookups during a metadata sync.
+const SYNC_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GitHubErrorKind {
@@ -258,12 +261,11 @@ pub async fn starred(
     client: &Client,
     refresh: bool,
 ) -> Result<Vec<GitHubRepo>, String> {
-    if !refresh {
-        if let Some(cached) = store.cached_starred() {
-            if now_secs() - cached.fetched_at < STARRED_TTL_SECS {
-                return Ok(cached.repos);
-            }
-        }
+    if !refresh
+        && let Some(cached) = store.cached_starred()
+        && now_secs() - cached.fetched_at < STARRED_TTL_SECS
+    {
+        return Ok(cached.repos);
     }
     let settings = store.settings();
     let Some(token) = settings.github_token else {
@@ -318,15 +320,15 @@ async fn fetch_repo(
     owner: &str,
     repo_name: &str,
     refresh: bool,
+    persist: bool,
 ) -> Result<GitHubRepo, GitHubError> {
     let full_name = format!("{owner}/{repo_name}");
     let cached = store.cached_repo(&full_name);
-    if !refresh {
-        if let Some(cached) = cached.as_ref() {
-            if now_secs() - cached.fetched_at < REPO_TTL_SECS {
-                return Ok(cached.repo.clone());
-            }
-        }
+    if !refresh
+        && let Some(cached) = cached.as_ref()
+        && now_secs() - cached.fetched_at < REPO_TTL_SECS
+    {
+        return Ok(cached.repo.clone());
     }
     let token = store.settings().github_token;
     let mut builder = request(
@@ -345,7 +347,7 @@ async fn fetch_repo(
     })?;
     if response.status() == StatusCode::NOT_MODIFIED {
         if let Some(cached) = cached {
-            let _ = store.put_cached_repo(cached.repo.clone(), cached.etag.clone());
+            let _ = store.put_cached_repo(cached.repo.clone(), cached.etag.clone(), persist);
             return Ok(cached.repo);
         }
         return Err(GitHubError::new(
@@ -362,7 +364,7 @@ async fn fetch_repo(
         )
     })?;
     let repo = GitHubRepo::from(api_repo);
-    let _ = store.put_cached_repo(repo.clone(), etag);
+    let _ = store.put_cached_repo(repo.clone(), etag, persist);
     Ok(repo)
 }
 
@@ -374,7 +376,7 @@ pub async fn repo(
     refresh: bool,
 ) -> Result<GitHubRepo, String> {
     let full_name = format!("{owner}/{repo_name}");
-    match fetch_repo(store, client, owner, repo_name, refresh).await {
+    match fetch_repo(store, client, owner, repo_name, refresh, true).await {
         Ok(repo) => Ok(repo),
         Err(error) => {
             if let Some(cached) = store.cached_repo(&full_name) {
@@ -388,13 +390,56 @@ pub async fn repo(
     }
 }
 
-pub(crate) async fn repo_for_sync(
+/// Fetches metadata for many repositories with bounded concurrency and a
+/// single cache write. Rate limit, authentication, and network failures stop
+/// the sync; repositories already fetched are still returned and cached.
+pub async fn sync_repos<F>(
     store: &Store,
     client: &Client,
-    owner: &str,
-    repo_name: &str,
-) -> Result<GitHubRepo, GitHubError> {
-    fetch_repo(store, client, owner, repo_name, false).await
+    full_names: &[String],
+    progress: F,
+) -> GitHubSyncReport
+where
+    F: Fn(usize, usize, &str),
+{
+    let mut unique = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for full_name in full_names {
+        if let Some((owner, repo)) = full_name.split_once('/')
+            && !owner.is_empty()
+            && !repo.is_empty()
+            && seen.insert(full_name.to_lowercase())
+        {
+            unique.push((owner.to_string(), repo.to_string(), full_name.clone()));
+        }
+    }
+    let total = unique.len();
+    let mut report = GitHubSyncReport::default();
+    let mut done = 0usize;
+    let mut lookups = stream::iter(unique)
+        .map(|(owner, repo, full_name)| async move {
+            let outcome = fetch_repo(store, client, &owner, &repo, false, false).await;
+            (full_name, outcome)
+        })
+        .buffer_unordered(SYNC_CONCURRENCY);
+    while let Some((full_name, outcome)) = lookups.next().await {
+        done += 1;
+        progress(done, total, &full_name);
+        match outcome {
+            Ok(repo) => report.repos.push(repo),
+            Err(error) if error.is_sync_fatal() => {
+                report.stopped = Some(error.message);
+                break;
+            }
+            Err(error) => report.issues.push(GitHubSyncIssue {
+                repo: full_name,
+                message: error.message,
+            }),
+        }
+    }
+    drop(lookups);
+    let _ = store.flush_github_cache();
+    report
 }
 
 pub async fn readme(
@@ -406,17 +451,16 @@ pub async fn readme(
 ) -> Result<String, String> {
     let path = store.readme_path(owner, repo_name);
     let cached = std::fs::read_to_string(&path).ok();
-    if !refresh {
-        if let (Some(contents), Ok(metadata)) = (cached.as_ref(), std::fs::metadata(&path)) {
-            let modified = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs() as i64)
-                .unwrap_or(0);
-            if now_secs() - modified < README_TTL_SECS {
-                return Ok(contents.clone());
-            }
+    if !refresh && let (Some(contents), Ok(metadata)) = (cached.as_ref(), std::fs::metadata(&path))
+    {
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        if now_secs() - modified < README_TTL_SECS {
+            return Ok(contents.clone());
         }
     }
     let token = store.settings().github_token;

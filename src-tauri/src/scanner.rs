@@ -1,15 +1,17 @@
-use crate::git_sync::GitInspection;
+use crate::git_info::{self, GitInspection, Identity};
 use crate::models::{
-    CommitInfo, GitHubRepo, GitRemote, GitRepoStatus, LanguageStat, ManifestInfo, RepoSummary,
-    ScriptEntry,
+    CommitInfo, GitHubRepo, GitRemote, GitRepoStatus, LanguageStat, ManifestInfo, RepoDetails,
+    RepoSummary, ScriptEntry,
 };
 use ignore::WalkBuilder;
+use rayon::prelude::*;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
@@ -406,42 +408,22 @@ struct GitInfo {
     commit: Option<CommitInfo>,
     remote: Option<GitRemote>,
     status: GitRepoStatus,
+    history: git_info::History,
 }
 
-fn read_git_info(path: &Path) -> GitInfo {
-    let Ok(repository) = git2::Repository::open(path) else {
+fn read_git_info(path: &Path, now: i64) -> GitInfo {
+    let Ok(mut repository) = git2::Repository::open(path) else {
         return GitInfo::default();
     };
-    let inspection = GitInspection::from_repository(&repository);
-    let mut remote_url = repository
-        .find_remote("origin")
-        .ok()
-        .and_then(|remote| remote.url().map(|url| url.to_string()));
-    if remote_url.is_none() {
-        if let Ok(names) = repository.remotes() {
-            for name in names.iter().flatten() {
-                if let Ok(remote) = repository.find_remote(name) {
-                    if let Some(url) = remote.url() {
-                        remote_url = Some(url.to_string());
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    let inspection = GitInspection::from_repository(&mut repository);
+    let identity = Identity::for_repository(&repository);
+    let history = git_info::history(&repository, &identity, now);
     GitInfo {
-        branch: inspection.branch,
-        commit: inspection.commit,
-        remote: remote_url.map(|url| parse_remote(&url)),
-        status: GitRepoStatus {
-            dirty: inspection.dirty,
-            conflicted: inspection.conflicted,
-            detached: inspection.detached,
-            has_upstream: inspection.has_upstream,
-            upstream: inspection.upstream,
-            ahead: inspection.ahead,
-            behind: inspection.behind,
-        },
+        branch: inspection.branch.clone(),
+        commit: inspection.commit.clone(),
+        remote: git_info::primary_remote_url(&repository).map(|url| parse_remote(&url)),
+        status: inspection.status(),
+        history,
     }
 }
 
@@ -523,18 +505,15 @@ fn parse_package_json(path: &Path) -> Option<ManifestInfo> {
     })
 }
 
-fn parse_cargo_toml(path: &Path) -> Option<ManifestInfo> {
-    let contents = fs::read_to_string(path.join("Cargo.toml")).ok()?;
-    let value: toml::Value = toml::from_str(&contents).ok()?;
-    let package = value.get("package")?;
-    let mut dependencies = Vec::new();
-    for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(table) = value.get(key).and_then(|field| field.as_table()) {
-            dependencies.extend(table.keys().cloned());
-        }
-    }
-    let keywords = package
-        .get("keywords")
+fn toml_string(value: Option<&toml::Value>) -> Option<String> {
+    value
+        .and_then(|field| field.as_str())
+        .map(|field| field.trim().to_string())
+        .filter(|field| !field.is_empty())
+}
+
+fn toml_strings(value: Option<&toml::Value>) -> Vec<String> {
+    value
         .and_then(|field| field.as_array())
         .map(|items| {
             items
@@ -543,25 +522,94 @@ fn parse_cargo_toml(path: &Path) -> Option<ManifestInfo> {
                 .map(|item| item.to_string())
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn cargo_dependency_names(value: &toml::Value) -> Vec<String> {
+    let mut dependencies = Vec::new();
+    for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(table) = value.get(key).and_then(|field| field.as_table()) {
+            dependencies.extend(table.keys().cloned());
+        }
+    }
+    dependencies
+}
+
+/// Expands workspace member patterns. Supports plain paths and a trailing
+/// `/*`; other glob forms are ignored.
+fn workspace_members(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
+    const MAX_MEMBERS: usize = 64;
+    let mut members = Vec::new();
+    for pattern in patterns {
+        let pattern = pattern.trim().trim_end_matches('/');
+        if let Some(prefix) = pattern.strip_suffix("/*") {
+            if prefix.contains(['*', '?', '[']) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(root.join(prefix)) else {
+                continue;
+            };
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.join("Cargo.toml").is_file())
+                .collect();
+            found.sort();
+            members.extend(found);
+        } else if !pattern.contains(['*', '?', '[']) {
+            members.push(root.join(pattern));
+        }
+        if members.len() >= MAX_MEMBERS {
+            members.truncate(MAX_MEMBERS);
+            break;
+        }
+    }
+    members
+}
+
+fn parse_cargo_toml(path: &Path) -> Option<ManifestInfo> {
+    let contents = fs::read_to_string(path.join("Cargo.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&contents).ok()?;
+    let package = value.get("package");
+    let workspace = value.get("workspace");
+    if package.is_none() && workspace.is_none() {
+        return None;
+    }
+    let shared = workspace.and_then(|workspace| workspace.get("package"));
+    let field = |key: &str| {
+        toml_string(package.and_then(|package| package.get(key)))
+            .or_else(|| toml_string(shared.and_then(|shared| shared.get(key))))
+    };
+    let mut dependencies = cargo_dependency_names(&value);
+    if let Some(workspace) = workspace {
+        if let Some(table) = workspace
+            .get("dependencies")
+            .and_then(|field| field.as_table())
+        {
+            dependencies.extend(table.keys().cloned());
+        }
+        let patterns = toml_strings(workspace.get("members"));
+        for member in workspace_members(path, &patterns) {
+            let Ok(contents) = fs::read_to_string(member.join("Cargo.toml")) else {
+                continue;
+            };
+            if let Ok(member_value) = toml::from_str::<toml::Value>(&contents) {
+                dependencies.extend(cargo_dependency_names(&member_value));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    dependencies.retain(|dependency| seen.insert(dependency.clone()));
+    let mut keywords = toml_strings(package.and_then(|package| package.get("keywords")));
+    if keywords.is_empty() {
+        keywords = toml_strings(shared.and_then(|shared| shared.get("keywords")));
+    }
     Some(ManifestInfo {
         kind: "Cargo.toml".to_string(),
-        name: package
-            .get("name")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        version: package
-            .get("version")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        description: package
-            .get("description")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        license: package
-            .get("license")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
+        name: toml_string(package.and_then(|package| package.get("name"))),
+        version: field("version"),
+        description: field("description"),
+        license: field("license"),
         keywords,
         dependencies,
         scripts: Vec::new(),
@@ -604,38 +652,61 @@ fn parse_pyproject(path: &Path) -> Option<ManifestInfo> {
         .get("dependencies")
         .and_then(|field| field.as_table())
     {
-        dependencies.extend(table.keys().cloned());
+        dependencies.extend(
+            table
+                .keys()
+                .filter(|name| !name.eq_ignore_ascii_case("python"))
+                .cloned(),
+        );
     }
-    let keywords = project
-        .get("keywords")
-        .and_then(|field| field.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str())
-                .map(|item| item.to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let license = match project.get("license") {
+        Some(toml::Value::String(license)) => Some(license.clone()),
+        Some(toml::Value::Table(table)) => toml_string(table.get("text")),
+        _ => None,
+    };
     Some(ManifestInfo {
         kind: "pyproject.toml".to_string(),
-        name: project
-            .get("name")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        version: project
-            .get("version")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        description: project
-            .get("description")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        license: project
-            .get("license")
-            .and_then(|field| field.as_str())
-            .map(|field| field.to_string()),
-        keywords,
+        name: toml_string(project.get("name")),
+        version: toml_string(project.get("version")),
+        description: toml_string(project.get("description")),
+        license,
+        keywords: toml_strings(project.get("keywords")),
+        dependencies,
+        scripts: Vec::new(),
+    })
+}
+
+fn swift_package_regexes() -> &'static (Regex, Regex) {
+    static REGEXES: OnceLock<(Regex, Regex)> = OnceLock::new();
+    REGEXES.get_or_init(|| {
+        (
+            Regex::new(r#"Package\s*\(\s*name:\s*"([^"]+)""#).unwrap(),
+            Regex::new(r#"\.package\s*\([^)]*?url:\s*"([^"]+)""#).unwrap(),
+        )
+    })
+}
+
+fn parse_package_swift(path: &Path) -> Option<ManifestInfo> {
+    let contents = fs::read_to_string(path.join("Package.swift")).ok()?;
+    let (name, package) = swift_package_regexes();
+    let dependencies = package
+        .captures_iter(&contents)
+        .filter_map(|captures| {
+            let url = captures.get(1)?.as_str().trim_end_matches('/');
+            let name = url.rsplit('/').next()?.trim_end_matches(".git");
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect();
+    Some(ManifestInfo {
+        kind: "Package.swift".to_string(),
+        name: name
+            .captures(&contents)
+            .and_then(|captures| captures.get(1))
+            .map(|name| name.as_str().to_string()),
+        version: None,
+        description: None,
+        license: None,
+        keywords: Vec::new(),
         dependencies,
         scripts: Vec::new(),
     })
@@ -658,10 +729,12 @@ fn parse_go_mod(path: &Path) -> Option<ManifestInfo> {
             if let Some(module) = requirement.split_whitespace().next() {
                 dependencies.push(module.to_string());
             }
-        } else if in_require_block && !trimmed.is_empty() && !trimmed.starts_with("//") {
-            if let Some(module) = trimmed.split_whitespace().next() {
-                dependencies.push(module.to_string());
-            }
+        } else if in_require_block
+            && !trimmed.is_empty()
+            && !trimmed.starts_with("//")
+            && let Some(module) = trimmed.split_whitespace().next()
+        {
+            dependencies.push(module.to_string());
         }
     }
     Some(ManifestInfo {
@@ -812,18 +885,86 @@ fn detect_frameworks(dependencies: &[String]) -> Vec<String> {
             "github.com/charmbracelet/bubbletea" => Some("Bubble Tea"),
             "gorm.io/gorm" => Some("GORM"),
             "fyne.io/fyne" | "fyne.io/fyne/v2" => Some("Fyne"),
+            "hono" => Some("Hono"),
+            "elysia" => Some("Elysia"),
+            "@modelcontextprotocol/sdk" | "rmcp" | "mcp" | "fastmcp" => Some("MCP"),
+            "@anthropic-ai/sdk" | "anthropic" => Some("Claude API"),
+            "openai" => Some("OpenAI API"),
+            "ink" => Some("Ink"),
+            "iced" => Some("iced"),
+            "gpui" => Some("GPUI"),
+            "pyo3" => Some("PyO3"),
+            "wasm-bindgen" => Some("WebAssembly"),
+            "transformers" => Some("Transformers"),
+            "jax" => Some("JAX"),
+            "mlx" => Some("MLX"),
+            "langchain" => Some("LangChain"),
+            "vapor" => Some("Vapor"),
+            "hummingbird" => Some("Hummingbird"),
+            "swift-composable-architecture" => Some("Composable Architecture"),
+            "swift-argument-parser" => Some("ArgumentParser"),
+            "swift-nio" => Some("SwiftNIO"),
+            "grdb.swift" => Some("GRDB"),
+            "alamofire" => Some("Alamofire"),
             _ => None,
         };
-        if let Some(framework) = framework {
-            if seen.insert(framework) {
-                frameworks.push(framework.to_string());
-            }
+        if let Some(framework) = framework
+            && seen.insert(framework)
+        {
+            frameworks.push(framework.to_string());
         }
-        if frameworks.len() >= 8 {
+        if frameworks.len() >= MAX_FRAMEWORKS {
             break;
         }
     }
     frameworks
+}
+
+const MAX_FRAMEWORKS: usize = 10;
+
+/// Platforms and toolchains recognized from files at the repository root.
+fn marker_frameworks(repo_path: &Path) -> Vec<&'static str> {
+    let Ok(entries) = fs::read_dir(repo_path) else {
+        return Vec::new();
+    };
+    let names: HashSet<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    let has = |candidates: &[&str]| candidates.iter().any(|name| names.contains(*name));
+    let mut markers = Vec::new();
+    if names
+        .iter()
+        .any(|name| name.ends_with(".xcodeproj") || name.ends_with(".xcworkspace"))
+    {
+        markers.push("Xcode");
+    }
+    if has(&["package.swift"]) {
+        markers.push("SwiftPM");
+    }
+    if has(&["src-tauri"]) {
+        markers.push("Tauri");
+    }
+    if has(&["bun.lock", "bun.lockb", "bunfig.toml"]) {
+        markers.push("Bun");
+    }
+    if has(&["deno.json", "deno.jsonc"]) {
+        markers.push("Deno");
+    }
+    if has(&[
+        "dockerfile",
+        "containerfile",
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+    ]) {
+        markers.push("Docker");
+    }
+    if has(&["flake.nix"]) {
+        markers.push("Nix");
+    }
+    markers
 }
 
 #[derive(Debug, Default)]
@@ -832,45 +973,56 @@ pub struct ManifestAnalysis {
     pub frameworks: Vec<String>,
 }
 
+type ManifestParser = fn(&Path) -> Option<ManifestInfo>;
+
 pub fn analyze_manifests(repo_path: &Path) -> ManifestAnalysis {
     let mut manifests = Vec::new();
-    if repo_path.join("package.json").is_file() {
-        if let Some(manifest) = parse_package_json(repo_path) {
+    let primary: [(&str, ManifestParser); 5] = [
+        ("package.json", parse_package_json),
+        ("Cargo.toml", parse_cargo_toml),
+        ("pyproject.toml", parse_pyproject),
+        ("go.mod", parse_go_mod),
+        ("Package.swift", parse_package_swift),
+    ];
+    for (file, parse) in primary {
+        if repo_path.join(file).is_file()
+            && let Some(manifest) = parse(repo_path)
+        {
             manifests.push(manifest);
         }
     }
-    if repo_path.join("Cargo.toml").is_file() {
-        if let Some(manifest) = parse_cargo_toml(repo_path) {
+    let fallbacks: [(&str, ManifestParser); 3] = [
+        ("requirements.txt", parse_requirements),
+        ("composer.json", parse_composer),
+        ("Gemfile", parse_gemfile),
+    ];
+    for (file, parse) in fallbacks {
+        if !manifests.is_empty() {
+            break;
+        }
+        if repo_path.join(file).is_file()
+            && let Some(manifest) = parse(repo_path)
+        {
             manifests.push(manifest);
         }
     }
-    if repo_path.join("pyproject.toml").is_file() {
-        if let Some(manifest) = parse_pyproject(repo_path) {
-            manifests.push(manifest);
+    let markers = marker_frameworks(repo_path);
+    let add_markers = |mut frameworks: Vec<String>| {
+        for marker in &markers {
+            if frameworks.len() >= MAX_FRAMEWORKS {
+                break;
+            }
+            if !frameworks.iter().any(|framework| framework == marker) {
+                frameworks.push(marker.to_string());
+            }
         }
-    }
-    if repo_path.join("go.mod").is_file() {
-        if let Some(manifest) = parse_go_mod(repo_path) {
-            manifests.push(manifest);
-        }
-    }
-    if manifests.is_empty() && repo_path.join("requirements.txt").is_file() {
-        if let Some(manifest) = parse_requirements(repo_path) {
-            manifests.push(manifest);
-        }
-    }
-    if manifests.is_empty() && repo_path.join("composer.json").is_file() {
-        if let Some(manifest) = parse_composer(repo_path) {
-            manifests.push(manifest);
-        }
-    }
-    if manifests.is_empty() && repo_path.join("Gemfile").is_file() {
-        if let Some(manifest) = parse_gemfile(repo_path) {
-            manifests.push(manifest);
-        }
-    }
+        frameworks
+    };
     if manifests.is_empty() {
-        return ManifestAnalysis::default();
+        return ManifestAnalysis {
+            info: None,
+            frameworks: add_markers(Vec::new()),
+        };
     }
     let mut merged = manifests[0].clone();
     for manifest in manifests.iter().skip(1) {
@@ -898,7 +1050,7 @@ pub fn analyze_manifests(repo_path: &Path) -> ManifestAnalysis {
         .filter(|keyword| seen.insert(keyword.to_lowercase()))
         .take(24)
         .collect();
-    let frameworks = detect_frameworks(&merged.dependencies);
+    let frameworks = add_markers(detect_frameworks(&merged.dependencies));
     ManifestAnalysis {
         info: Some(merged),
         frameworks,
@@ -940,23 +1092,38 @@ pub fn discover_repositories(root: &Path) -> Vec<PathBuf> {
     repositories
 }
 
-pub fn analyze_repo(
-    path: &Path,
-    root: &Path,
-    tags: &HashMap<String, Vec<String>>,
-    starred: &HashSet<String>,
-    github_cache: &HashMap<String, GitHubRepo>,
-) -> RepoSummary {
+/// Shared, read-only state applied to every analyzed repository.
+#[derive(Debug, Clone, Default)]
+pub struct ScanContext {
+    pub tags: HashMap<String, Vec<String>>,
+    pub starred: HashSet<String>,
+    pub github: HashMap<String, GitHubRepo>,
+    pub now: i64,
+}
+
+/// Everything learned about a repository in one pass over its files.
+#[derive(Debug, Clone, Default)]
+pub struct RepoAnalysis {
+    pub summary: RepoSummary,
+    pub readme_markdown: Option<String>,
+    pub manifest_info: Option<ManifestInfo>,
+    pub file_count: u32,
+}
+
+fn relative_path(path: &Path, root: &Path, name: &str) -> String {
+    path.strip_prefix(root)
+        .ok()
+        .map(|relative| relative.to_string_lossy().to_string())
+        .filter(|relative| !relative.is_empty())
+        .unwrap_or_else(|| name.to_string())
+}
+
+pub fn analyze(path: &Path, root: &Path, context: &ScanContext) -> RepoAnalysis {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
-    let relative_path = path
-        .strip_prefix(root)
-        .ok()
-        .map(|relative| relative.to_string_lossy().to_string())
-        .filter(|relative| !relative.is_empty())
-        .unwrap_or_else(|| name.clone());
+    let id = path.to_string_lossy().to_string();
     let readme_path = find_readme(path);
     let readme_markdown = readme_path
         .as_ref()
@@ -964,33 +1131,33 @@ pub fn analyze_repo(
     let readme_summary = readme_markdown.as_deref().and_then(extract_summary);
     let manifest_analysis = analyze_manifests(path);
     let manifest_info = manifest_analysis.info;
-    let (languages, _file_count) = language_stats(path);
+    let (languages, file_count) = language_stats(path);
     let primary_language = languages
         .iter()
         .find(|language| is_code_language(&language.name))
         .or_else(|| languages.first())
         .map(|language| language.name.clone());
-    let git = read_git_info(path);
-    let github = git
+    let git = read_git_info(path, context.now);
+    let full_name = git
         .remote
         .as_ref()
         .and_then(|remote| remote.full_name())
-        .and_then(|full_name| github_cache.get(&full_name.to_lowercase()).cloned());
-    let is_starred = git
-        .remote
+        .map(|full_name| full_name.to_lowercase());
+    let github = full_name
         .as_ref()
-        .and_then(|remote| remote.full_name())
-        .map(|full_name| starred.contains(&full_name.to_lowercase()))
-        .unwrap_or(false);
+        .and_then(|full_name| context.github.get(full_name).cloned());
+    let is_starred = full_name
+        .as_ref()
+        .is_some_and(|full_name| context.starred.contains(full_name));
     let mut keywords = manifest_info
         .as_ref()
         .map(|manifest| manifest.keywords.clone())
         .unwrap_or_default();
-    if let Some(markdown) = readme_markdown.as_deref() {
-        keywords.extend(readme_keywords(markdown, &name));
-    }
     if let Some(github) = github.as_ref() {
         keywords.extend(github.topics.clone());
+    }
+    if let Some(markdown) = readme_markdown.as_deref() {
+        keywords.extend(readme_keywords(markdown, &name));
     }
     let mut seen = HashSet::new();
     keywords = keywords
@@ -1005,7 +1172,6 @@ pub fn analyze_repo(
         .and_then(|manifest| manifest.description.clone())
         .or_else(|| github.as_ref().and_then(|repo| repo.description.clone()));
     let summary = readme_summary
-        .clone()
         .or_else(|| github.as_ref().and_then(|repo| repo.description.clone()))
         .or_else(|| description.clone());
     let last_modified = git
@@ -1014,11 +1180,12 @@ pub fn analyze_repo(
         .map(|commit| commit.timestamp)
         .filter(|timestamp| *timestamp > 0)
         .unwrap_or_else(|| directory_mtime(path));
-    RepoSummary {
-        id: path.to_string_lossy().to_string(),
+    let summary = RepoSummary {
+        relative_path: relative_path(path, root, &name),
+        tags: context.tags.get(&id).cloned().unwrap_or_default(),
+        id: id.clone(),
+        path: id,
         name,
-        path: path.to_string_lossy().to_string(),
-        relative_path,
         description,
         summary,
         readme_path: readme_path.map(|readme| readme.to_string_lossy().to_string()),
@@ -1026,10 +1193,6 @@ pub fn analyze_repo(
         primary_language,
         frameworks: manifest_analysis.frameworks,
         keywords,
-        tags: tags
-            .get(&path.to_string_lossy().to_string())
-            .cloned()
-            .unwrap_or_default(),
         manifest: manifest_info.as_ref().map(|manifest| manifest.kind.clone()),
         remote: git.remote,
         branch: git.branch,
@@ -1039,41 +1202,79 @@ pub fn analyze_repo(
         stars: github.as_ref().map(|repo| repo.stargazers_count),
         is_starred,
         github,
+        activity: git.history.activity,
+        activity_week: git.history.activity_week,
+        mine: git.history.mine,
+        scanned_at: context.now,
+    };
+    RepoAnalysis {
+        summary,
+        readme_markdown,
+        manifest_info,
+        file_count,
     }
 }
 
-pub fn scan_directory<F>(
-    root: &str,
-    tags: &HashMap<String, Vec<String>>,
-    starred: &HashSet<String>,
-    github_cache: &HashMap<String, GitHubRepo>,
-    mut progress: F,
-) -> Vec<RepoSummary>
-where
-    F: FnMut(usize, usize, String),
-{
-    let root_path = PathBuf::from(root);
-    let repositories = discover_repositories(&root_path);
-    let total = repositories.len();
-    let mut summaries = Vec::with_capacity(total);
-    for (index, repository) in repositories.iter().enumerate() {
-        progress(index, total, repository.to_string_lossy().to_string());
-        summaries.push(analyze_repo(
-            repository,
-            &root_path,
-            tags,
-            starred,
-            github_cache,
-        ));
+/// The full detail view of one repository, including its recent history.
+pub fn repo_details(path: &Path, root: &Path, context: &ScanContext) -> RepoDetails {
+    let analysis = analyze(path, root, context);
+    let mut details = RepoDetails {
+        summary: analysis.summary,
+        readme_markdown: analysis.readme_markdown,
+        manifest_info: analysis.manifest_info,
+        file_count: analysis.file_count,
+        ..RepoDetails::default()
+    };
+    if let Ok(repository) = git2::Repository::open(path) {
+        let identity = Identity::for_repository(&repository);
+        details.recent_commits = git_info::recent_commits(&repository, &identity, 50);
+        details.changes = git_info::working_tree_changes(&repository);
+        details.branches = git_info::local_branches(&repository);
+        details.remotes = git_info::remotes(&repository);
     }
-    progress(total, total, String::new());
-    summaries.sort_by(|left, right| {
-        left.name
+    details
+}
+
+/// Discovers repositories under every root and analyzes them in parallel.
+/// A repository reachable from nested roots is reported once, relative to
+/// the most specific root. `progress` receives (finished, total, path).
+pub fn scan_roots<F>(roots: &[PathBuf], context: &ScanContext, progress: F) -> Vec<RepoAnalysis>
+where
+    F: Fn(usize, usize, &Path) + Sync,
+{
+    let mut owners: HashMap<PathBuf, PathBuf> = HashMap::new();
+    for root in roots {
+        for repository in discover_repositories(root) {
+            let replace = owners
+                .get(&repository)
+                .is_none_or(|current| root.as_os_str().len() > current.as_os_str().len());
+            if replace {
+                owners.insert(repository, root.clone());
+            }
+        }
+    }
+    let mut repositories: Vec<(PathBuf, PathBuf)> = owners.into_iter().collect();
+    repositories.sort();
+    let total = repositories.len();
+    progress(0, total, Path::new(""));
+    let finished = AtomicUsize::new(0);
+    let mut analyses: Vec<RepoAnalysis> = repositories
+        .par_iter()
+        .map(|(repository, root)| {
+            let analysis = analyze(repository, root, context);
+            let done = finished.fetch_add(1, Ordering::Relaxed) + 1;
+            progress(done, total, repository);
+            analysis
+        })
+        .collect();
+    analyses.sort_by(|left, right| {
+        left.summary
+            .name
             .to_lowercase()
-            .cmp(&right.name.to_lowercase())
-            .then_with(|| left.relative_path.cmp(&right.relative_path))
+            .cmp(&right.summary.name.to_lowercase())
+            .then_with(|| left.summary.path.cmp(&right.summary.path))
     });
-    summaries
+    analyses
 }
 
 #[cfg(test)]
@@ -1173,28 +1374,145 @@ mod tests {
     }
 
     #[test]
+    fn reads_cargo_workspaces_and_member_dependencies() {
+        let directory = temp_dir("workspace");
+        fs::write(
+            directory.join("Cargo.toml"),
+            r#"
+            [workspace]
+            members = ["crates/*", "tools/cli"]
+            [workspace.package]
+            version = "0.4.0"
+            license = "MIT"
+            description = "A workspace"
+            [workspace.dependencies]
+            tokio = "1"
+            "#,
+        )
+        .unwrap();
+        for (member, dependency) in [("crates/server", "axum"), ("tools/cli", "clap")] {
+            let path = directory.join(member);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("Cargo.toml"),
+                format!("[package]\nname = \"x\"\n[dependencies]\n{dependency} = \"1\"\n"),
+            )
+            .unwrap();
+        }
+        let analysis = analyze_manifests(&directory);
+        let info = analysis.info.unwrap();
+        assert_eq!(info.version.as_deref(), Some("0.4.0"));
+        assert_eq!(info.license.as_deref(), Some("MIT"));
+        assert_eq!(info.description.as_deref(), Some("A workspace"));
+        for framework in ["Tokio", "Axum", "Clap"] {
+            assert!(
+                analysis.frameworks.contains(&framework.to_string()),
+                "{framework} missing from {:?}",
+                analysis.frameworks
+            );
+        }
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reads_swift_packages_and_platform_markers() {
+        let directory = temp_dir("swift");
+        fs::write(
+            directory.join("Package.swift"),
+            r#"let package = Package(
+                name: "Orbit",
+                dependencies: [
+                    .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
+                    .package(url: "https://github.com/vapor/vapor", from: "4.0.0"),
+                ]
+            )"#,
+        )
+        .unwrap();
+        fs::create_dir_all(directory.join("Orbit.xcodeproj")).unwrap();
+        fs::write(directory.join("Dockerfile"), "FROM swift\n").unwrap();
+        let analysis = analyze_manifests(&directory);
+        let info = analysis.info.unwrap();
+        assert_eq!(info.name.as_deref(), Some("Orbit"));
+        assert_eq!(info.dependencies, vec!["swift-argument-parser", "vapor"]);
+        assert_eq!(
+            analysis.frameworks,
+            vec!["ArgumentParser", "Vapor", "Xcode", "SwiftPM", "Docker"]
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn scans_nested_roots_once_relative_to_the_closest_root() {
+        let directory = temp_dir("scan");
+        for repo in ["alpha", "group/beta"] {
+            let path = directory.join(repo);
+            fs::create_dir_all(&path).unwrap();
+            git2::Repository::init(&path).unwrap();
+            fs::write(
+                path.join("README.md"),
+                "# Repo\n\nA small repository used to test scanning.\n",
+            )
+            .unwrap();
+        }
+        let roots = vec![directory.clone(), directory.join("group")];
+        let finished = AtomicUsize::new(0);
+        let analyses = scan_roots(&roots, &ScanContext::default(), |done, total, _| {
+            assert!(done <= total);
+            finished.store(done, Ordering::Relaxed);
+        });
+        let found: Vec<(&str, &str)> = analyses
+            .iter()
+            .map(|analysis| {
+                (
+                    analysis.summary.name.as_str(),
+                    analysis.summary.relative_path.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(found, vec![("alpha", "alpha"), ("beta", "beta")]);
+        assert_eq!(finished.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            analyses[0].summary.activity.len(),
+            crate::models::ACTIVITY_WEEKS
+        );
+        assert!(analyses[0].readme_markdown.is_some());
+        assert_eq!(
+            analyses[0].summary.summary.as_deref(),
+            Some("A small repository used to test scanning.")
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn scans_real_directory_when_requested() {
         let Ok(root) = std::env::var("STARING_TEST_SCAN_DIR") else {
             return;
         };
         let started = std::time::Instant::now();
-        let repos = scan_directory(
-            &root,
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            |_, _, _| {},
+        let context = ScanContext {
+            now: crate::store::now_secs(),
+            ..ScanContext::default()
+        };
+        let analyses = scan_roots(&[PathBuf::from(&root)], &context, |_, _, _| {});
+        println!(
+            "scanned {} repos in {:?}",
+            analyses.len(),
+            started.elapsed()
         );
-        println!("scanned {} repos in {:?}", repos.len(), started.elapsed());
-        for repo in repos.iter().take(12) {
+        if let Ok(output) = std::env::var("STARING_TEST_SCAN_OUTPUT") {
+            let summaries: Vec<&RepoSummary> =
+                analyses.iter().map(|analysis| &analysis.summary).collect();
+            fs::write(output, serde_json::to_vec(&summaries).unwrap()).unwrap();
+        }
+        for analysis in analyses.iter().take(12) {
+            let repo = &analysis.summary;
             println!(
-                "{} | {:?} | {:?} | {:?}",
+                "{} | {:?} | {:?} | mine={} | year={}",
                 repo.name,
                 repo.primary_language,
                 repo.frameworks,
-                repo.summary
-                    .as_deref()
-                    .map(|summary| summary.chars().take(90).collect::<String>())
+                repo.mine,
+                repo.activity.iter().sum::<u32>()
             );
         }
     }

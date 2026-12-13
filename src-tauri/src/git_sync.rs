@@ -1,123 +1,23 @@
-use crate::models::{CloneRepoResult, CloneReport, CommitInfo, GitSyncReport, GitSyncResult};
-use crate::scanner;
-use git2::{BranchType, Repository, Status, StatusOptions};
+use crate::git_info::GitInspection;
+use crate::models::{CloneRepoResult, CloneReport, GitSyncReport, GitSyncResult};
+use git2::Repository;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PULL_TIMEOUT: Duration = Duration::from_secs(300);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
 const BETWEEN_OPERATIONS: Duration = Duration::from_millis(200);
-
-#[derive(Debug, Clone, Default)]
-pub struct GitInspection {
-    pub has_commits: bool,
-    pub branch: Option<String>,
-    pub commit: Option<CommitInfo>,
-    pub detached: bool,
-    pub dirty: bool,
-    pub conflicted: bool,
-    pub status_readable: bool,
-    pub has_upstream: bool,
-    pub upstream: Option<String>,
-    pub ahead: u32,
-    pub behind: u32,
-}
-
-impl GitInspection {
-    pub fn from_repository(repository: &Repository) -> Self {
-        let head = repository.head().ok();
-        let has_commits = head.is_some();
-        let detached = repository.head_detached().unwrap_or(false);
-        let branch = if detached {
-            None
-        } else {
-            head.as_ref()
-                .and_then(|reference| reference.shorthand())
-                .map(|name| name.to_string())
-        };
-        let commit = head
-            .as_ref()
-            .and_then(|reference| reference.peel_to_commit().ok())
-            .map(|commit| CommitInfo {
-                message: commit
-                    .summary()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(180)
-                    .collect(),
-                author: commit.author().name().unwrap_or("Unknown").to_string(),
-                timestamp: commit.time().seconds(),
-            });
-        let mut inspection = Self {
-            has_commits,
-            branch,
-            commit,
-            detached,
-            status_readable: true,
-            ..Self::default()
-        };
-
-        let mut options = StatusOptions::new();
-        options
-            .include_untracked(true)
-            .recurse_untracked_dirs(false)
-            .exclude_submodules(true);
-        match repository.statuses(Some(&mut options)) {
-            Ok(statuses) => {
-                for entry in statuses.iter() {
-                    let status = entry.status();
-                    if status.contains(Status::CONFLICTED) {
-                        inspection.conflicted = true;
-                    }
-                    if !status.is_empty() {
-                        inspection.dirty = true;
-                    }
-                }
-            }
-            Err(_) => inspection.status_readable = false,
-        }
-
-        if !inspection.detached {
-            if let Some(branch_name) = inspection.branch.as_deref() {
-                if let Ok(local_branch) = repository.find_branch(branch_name, BranchType::Local) {
-                    if let Ok(upstream_branch) = local_branch.upstream() {
-                        inspection.has_upstream = true;
-                        inspection.upstream = upstream_branch
-                            .name()
-                            .ok()
-                            .flatten()
-                            .map(|name| name.to_string());
-                        if let (Some(local), Some(upstream)) = (
-                            head.as_ref().and_then(|reference| reference.target()),
-                            upstream_branch.get().target(),
-                        ) {
-                            if let Ok((ahead, behind)) =
-                                repository.graph_ahead_behind(local, upstream)
-                            {
-                                inspection.ahead = ahead as u32;
-                                inspection.behind = behind as u32;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        inspection
-    }
-
-    pub fn from_path(path: &Path) -> Result<Self, String> {
-        let repository = Repository::open(path)
-            .map_err(|error| format!("Could not open Git repository: {error}"))?;
-        Ok(Self::from_repository(&repository))
-    }
-}
+/// Repositories fetched or pulled at once. Network-bound work overlaps well,
+/// and a small number keeps SSH agents and Git hosts comfortable.
+const BATCH_WORKERS: usize = 4;
 
 fn git_binary() -> &'static str {
     static GIT: OnceLock<String> = OnceLock::new();
@@ -143,12 +43,14 @@ struct GitOutput {
 }
 
 fn temporary_output(label: &str) -> PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "staring-git-{}-{nonce}-{label}.log",
+        "staring-git-{}-{nonce}-{sequence}-{label}.log",
         std::process::id()
     ))
 }
@@ -243,6 +145,12 @@ fn head_oid(path: &Path) -> Option<String> {
     Some(oid.to_string())
 }
 
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
+}
+
 fn result(
     path: &Path,
     state: &str,
@@ -252,14 +160,55 @@ fn result(
 ) -> GitSyncResult {
     GitSyncResult {
         path: path.to_string_lossy().to_string(),
-        name: path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string_lossy().to_string()),
+        name: display_name(path),
         state: state.to_string(),
         message: message.into(),
         from,
         to,
+        status: GitInspection::from_path(path)
+            .ok()
+            .map(|inspection| inspection.status()),
+    }
+}
+
+/// Why a pull would be unsafe for this checkout, if it would be.
+fn pull_blocker(inspection: &GitInspection) -> Option<&'static str> {
+    if !inspection.status_readable {
+        Some("could not inspect the working tree.")
+    } else if !inspection.has_commits {
+        Some("repository has no commits.")
+    } else if inspection.conflicted {
+        Some("unresolved merge conflicts.")
+    } else if inspection.dirty {
+        Some("uncommitted local changes.")
+    } else if inspection.detached {
+        Some("detached HEAD.")
+    } else if !inspection.has_upstream {
+        Some("no upstream branch configured.")
+    } else {
+        None
+    }
+}
+
+fn failure_message(name: &str, operation: &str, output: &GitOutput) -> String {
+    let detail = output_detail(output);
+    let lower = detail.to_lowercase();
+    if lower.contains("not possible to fast-forward")
+        || lower.contains("diverging")
+        || lower.contains("non-fast-forward")
+    {
+        format!(
+            "{name}: remote history was rewritten or branches diverged. Fast-forward-only sync left it unchanged."
+        )
+    } else if lower.contains("authentication")
+        || lower.contains("could not read username")
+        || lower.contains("permission denied")
+    {
+        format!("{name}: Git authentication failed. {detail}")
+    } else if detail.is_empty() {
+        format!("{name}: Git {operation} failed.")
+    } else {
+        format!("{name}: {detail}")
     }
 }
 
@@ -269,64 +218,9 @@ pub fn pull_repository(path: &Path) -> GitSyncResult {
         Ok(inspection) => inspection,
         Err(error) => return result(path, "failed", error, before, None),
     };
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string_lossy().to_string());
-
-    if !inspection.status_readable {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: could not inspect the working tree."),
-            before,
-            None,
-        );
-    }
-    if !inspection.has_commits {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: repository has no commits."),
-            before,
-            None,
-        );
-    }
-    if inspection.conflicted {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: unresolved merge conflicts."),
-            before,
-            None,
-        );
-    }
-    if inspection.dirty {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: uncommitted local changes."),
-            before,
-            None,
-        );
-    }
-    if inspection.detached {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: detached HEAD."),
-            before,
-            None,
-        );
-    }
-    if !inspection.has_upstream {
-        return result(
-            path,
-            "skipped",
-            format!("{name}: no upstream branch configured."),
-            before,
-            None,
-        );
+    let name = display_name(path);
+    if let Some(reason) = pull_blocker(&inspection) {
+        return result(path, "skipped", format!("{name}: {reason}"), before, None);
     }
     let args: Vec<OsString> = vec![
         OsString::from("-C"),
@@ -359,67 +253,155 @@ pub fn pull_repository(path: &Path) -> GitSyncResult {
                 )
             }
         }
-        Ok(output) => {
-            let detail = output_detail(&output);
-            let lower = detail.to_lowercase();
-            let message = if lower.contains("not possible to fast-forward")
-                || lower.contains("diverging")
-                || lower.contains("non-fast-forward")
-            {
-                format!(
-                    "{name}: remote history was rewritten or branches diverged. Fast-forward-only sync left it unchanged."
-                )
-            } else if lower.contains("authentication")
-                || lower.contains("could not read username")
-                || lower.contains("permission denied")
-            {
-                format!("{name}: Git authentication failed. {detail}")
-            } else if detail.is_empty() {
-                format!("{name}: Git pull failed.")
-            } else {
-                format!("{name}: {detail}")
-            };
-            result(path, "failed", message, before, None)
-        }
+        Ok(output) => result(
+            path,
+            "failed",
+            failure_message(&name, "pull", &output),
+            before,
+            None,
+        ),
         Err(error) => result(path, "failed", format!("{name}: {error}"), before, None),
     }
 }
 
-pub fn pull_repositories<F>(roots: &[String], mut progress: F) -> Result<GitSyncReport, String>
-where
-    F: FnMut(usize, usize, String),
-{
+/// Updates remote-tracking branches without touching the working tree or any
+/// local branch, so ahead/behind counts reflect the remote.
+pub fn fetch_repository(path: &Path) -> GitSyncResult {
+    let name = display_name(path);
+    let has_remote = Repository::open(path)
+        .ok()
+        .and_then(|repository| repository.remotes().ok().map(|names| !names.is_empty()))
+        .unwrap_or(false);
+    if !has_remote {
+        return result(
+            path,
+            "skipped",
+            format!("{name}: no remote configured."),
+            None,
+            None,
+        );
+    }
+    let args: Vec<OsString> = vec![
+        OsString::from("-C"),
+        path.as_os_str().to_os_string(),
+        OsString::from("fetch"),
+        OsString::from("--quiet"),
+    ];
+    match run_git(&args, FETCH_TIMEOUT) {
+        Ok(output) if output.success => {
+            let mut fetched = result(path, "upToDate", String::new(), None, None);
+            let status = fetched.status.clone().unwrap_or_default();
+            if status.behind > 0 {
+                fetched.state = "incoming".to_string();
+                fetched.message = format!(
+                    "{name}: {} new {} on {}.",
+                    status.behind,
+                    if status.behind == 1 {
+                        "commit"
+                    } else {
+                        "commits"
+                    },
+                    status.upstream.as_deref().unwrap_or("the upstream branch")
+                );
+            } else if !status.has_upstream {
+                fetched.message = format!("{name}: fetched; the current branch has no upstream.");
+            } else {
+                fetched.message = format!(
+                    "{name}: up to date with {}.",
+                    status.upstream.as_deref().unwrap_or("upstream")
+                );
+            }
+            fetched
+        }
+        Ok(output) => result(
+            path,
+            "failed",
+            failure_message(&name, "fetch", &output),
+            None,
+            None,
+        ),
+        Err(error) => result(path, "failed", format!("{name}: {error}"), None, None),
+    }
+}
+
+fn unique_repositories(paths: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut repositories = Vec::new();
     let mut seen = HashSet::new();
-    for root in roots {
-        let root_path = PathBuf::from(root);
-        if !root_path.is_dir() {
-            return Err(format!(
-                "{} is not a directory.",
-                root_path.to_string_lossy()
-            ));
+    for path in paths {
+        let repository = PathBuf::from(path);
+        if !repository.is_dir() {
+            continue;
         }
-        for repository in scanner::discover_repositories(&root_path) {
-            if seen.insert(repository.clone()) {
-                repositories.push(repository);
-            }
+        if seen.insert(repository.clone()) {
+            repositories.push(repository);
         }
+    }
+    if repositories.is_empty() && !paths.is_empty() {
+        return Err("None of the selected repositories exist.".to_string());
     }
     repositories.sort_by_key(|path| path.to_string_lossy().to_lowercase());
+    Ok(repositories)
+}
+
+/// Runs `operation` over `paths` with a few workers. Results keep the
+/// sorted path order; `progress` receives (finished, total, name).
+fn run_batch<F>(
+    paths: &[String],
+    operation: fn(&Path) -> GitSyncResult,
+    progress: F,
+) -> Result<Vec<GitSyncResult>, String>
+where
+    F: Fn(usize, usize, String) + Sync,
+{
+    let repositories = unique_repositories(paths)?;
     let total = repositories.len();
-    let mut results = Vec::with_capacity(total);
-    for (index, repository) in repositories.iter().enumerate() {
-        let name = repository
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| repository.to_string_lossy().to_string());
-        progress(index, total, name);
-        results.push(pull_repository(repository));
-        if index + 1 < total {
-            thread::sleep(BETWEEN_OPERATIONS);
+    let next = AtomicUsize::new(0);
+    let finished = AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<GitSyncResult>>> = Mutex::new(vec![None; total]);
+    progress(0, total, String::new());
+    thread::scope(|scope| {
+        for _ in 0..BATCH_WORKERS.min(total.max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(repository) = repositories.get(index) else {
+                        break;
+                    };
+                    let outcome = operation(repository);
+                    slots
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())[index] = Some(outcome);
+                    let done = finished.fetch_add(1, Ordering::SeqCst) + 1;
+                    progress(done, total, display_name(repository));
+                    if done < total {
+                        thread::sleep(BETWEEN_OPERATIONS);
+                    }
+                }
+            });
         }
-    }
-    Ok(GitSyncReport::from_results(results))
+    });
+    Ok(slots
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+pub fn pull_repositories<F>(paths: &[String], progress: F) -> Result<GitSyncReport, String>
+where
+    F: Fn(usize, usize, String) + Sync,
+{
+    let results = run_batch(paths, pull_repository, progress)?;
+    Ok(GitSyncReport::from_results("pull", results))
+}
+
+pub fn fetch_repositories<F>(paths: &[String], progress: F) -> Result<GitSyncReport, String>
+where
+    F: Fn(usize, usize, String) + Sync,
+{
+    let results = run_batch(paths, fetch_repository, progress)?;
+    Ok(GitSyncReport::from_results("fetch", results))
 }
 
 #[derive(Debug)]
@@ -520,6 +502,27 @@ fn parse_clone_source(source: &str) -> Result<CloneSource, String> {
         .unwrap_or(true)
     {
         return Err("Repository URL is missing a host.".to_string());
+    }
+    // A GitHub page URL such as github.com/owner/repo/tree/main names the
+    // repository in its first two segments; clone the repository itself.
+    let host = parsed.host_str().unwrap_or_default().to_lowercase();
+    if matches!(parsed.scheme(), "https" | "http")
+        && (host == "github.com" || host == "www.github.com")
+    {
+        let segments: Vec<&str> = parsed
+            .path_segments()
+            .map(|segments| segments.filter(|segment| !segment.is_empty()).collect())
+            .unwrap_or_default();
+        if segments.len() >= 2
+            && valid_shorthand_part(segments[0])
+            && valid_shorthand_part(segments[1].trim_end_matches(".git"))
+        {
+            let repo = segments[1].trim_end_matches(".git");
+            return Ok(CloneSource {
+                url: format!("https://github.com/{}/{repo}.git", segments[0]),
+                name: repo.to_string(),
+            });
+        }
     }
     let name = repo_name_from_path(parsed.path())
         .ok_or_else(|| "Could not determine a folder name.".to_string())?;
@@ -675,6 +678,13 @@ mod tests {
 
         let ssh = parse_clone_source("git@github.com:openai/codex.git").unwrap();
         assert_eq!(ssh.name, "codex");
+
+        let page = parse_clone_source("https://github.com/openai/codex/tree/main/docs").unwrap();
+        assert_eq!(page.url, "https://github.com/openai/codex.git");
+        assert_eq!(page.name, "codex");
+
+        let bare_host = parse_clone_source("github.com/openai/codex").unwrap();
+        assert_eq!(bare_host.name, "codex");
     }
 
     #[test]
@@ -782,8 +792,20 @@ mod tests {
 
         commit_file(&other_path, "two\n", "Two");
         push_head(&other_path);
-        let updated = pull_repository(&local_path);
-        assert_eq!(updated.state, "updated", "{}", updated.message);
+        let local = local_path.to_string_lossy().to_string();
+        let fetched = fetch_repositories(&[local.clone(), local.clone()], |_, _, _| {}).unwrap();
+        assert_eq!(fetched.results.len(), 1);
+        assert_eq!(fetched.incoming, 1, "{}", fetched.results[0].message);
+        assert_eq!(fetched.results[0].status.as_ref().unwrap().behind, 1);
+        assert_eq!(
+            fs::read_to_string(local_path.join("README.md")).unwrap(),
+            "one\n",
+            "fetch must not touch the working tree"
+        );
+
+        let updated = pull_repositories(&[local], |_, _, _| {}).unwrap();
+        assert_eq!(updated.updated, 1, "{}", updated.results[0].message);
+        assert_eq!(updated.results[0].status.as_ref().unwrap().behind, 0);
         assert_eq!(
             fs::read_to_string(local_path.join("README.md")).unwrap(),
             "two\n"
