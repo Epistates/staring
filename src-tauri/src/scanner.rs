@@ -1204,6 +1204,7 @@ pub fn analyze(path: &Path, root: &Path, context: &ScanContext) -> RepoAnalysis 
         github,
         activity: git.history.activity,
         activity_week: git.history.activity_week,
+        activity_cutoff: git.history.cutoff,
         mine: git.history.mine,
         scanned_at: context.now,
     };
@@ -1458,7 +1459,7 @@ mod tests {
         let finished = AtomicUsize::new(0);
         let analyses = scan_roots(&roots, &ScanContext::default(), |done, total, _| {
             assert!(done <= total);
-            finished.store(done, Ordering::Relaxed);
+            finished.fetch_max(done, Ordering::Relaxed);
         });
         let found: Vec<(&str, &str)> = analyses
             .iter()

@@ -1,6 +1,10 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Number of weekly buckets in a repository's activity histogram.
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
 pub const ACTIVITY_WEEKS: usize = 52;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -94,6 +98,11 @@ pub struct RepoSummary {
     /// Unix seconds of the Monday 00:00 UTC that starts the last activity bucket.
     #[serde(default)]
     pub activity_week: i64,
+    /// When history was too long to count in full: Unix seconds of the oldest
+    /// commit counted. Weeks before it are unknown, not empty. Zero when the
+    /// whole window was counted.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub activity_cutoff: i64,
     /// Whether recent history contains commits by the user's Git identity.
     #[serde(default)]
     pub mine: bool,

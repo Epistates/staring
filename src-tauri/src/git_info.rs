@@ -242,19 +242,33 @@ impl Identity {
 pub struct History {
     pub activity: Vec<u32>,
     pub activity_week: i64,
+    /// Oldest commit time counted when the walk stopped early inside the
+    /// window; zero when the window was counted in full.
+    pub cutoff: i64,
     pub mine: bool,
 }
 
 /// Weekly commit counts for the last [`ACTIVITY_WEEKS`] weeks on HEAD, and
 /// whether recent history includes commits by `identity`.
 pub fn history(repository: &Repository, identity: &Identity, now: i64) -> History {
+    history_limited(repository, identity, now, MAX_HISTORY_COMMITS)
+}
+
+fn history_limited(
+    repository: &Repository,
+    identity: &Identity,
+    now: i64,
+    limit: usize,
+) -> History {
     let last_week = week_start(now);
     let window_start = last_week - (ACTIVITY_WEEKS as i64 - 1) * WEEK_SECS;
     let mut result = History {
         activity: vec![0; ACTIVITY_WEEKS],
         activity_week: last_week,
+        cutoff: 0,
         mine: false,
     };
+    let mut oldest_counted = i64::MAX;
     let Ok(mut walk) = repository.revwalk() else {
         return result;
     };
@@ -262,7 +276,11 @@ pub fn history(repository: &Repository, identity: &Identity, now: i64) -> Histor
         return result;
     }
     for (index, oid) in walk.enumerate() {
-        if index >= MAX_HISTORY_COMMITS {
+        if index >= limit {
+            // Sorted by time, so everything older than this is uncounted.
+            if oldest_counted >= window_start && oldest_counted != i64::MAX {
+                result.cutoff = oldest_counted;
+            }
             break;
         }
         let Ok(oid) = oid else {
@@ -272,6 +290,7 @@ pub fn history(repository: &Repository, identity: &Identity, now: i64) -> Histor
             continue;
         };
         let time = commit.time().seconds();
+        oldest_counted = oldest_counted.min(time);
         if time >= window_start {
             let bucket = ((week_start(time) - window_start) / WEEK_SECS) as usize;
             result.activity[bucket.min(ACTIVITY_WEEKS - 1)] += 1;
@@ -534,6 +553,28 @@ mod tests {
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0].summary, "today");
         assert!(!commits[0].mine);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn history_marks_where_a_capped_walk_stopped() {
+        let directory = temp_repo("history-cap");
+        let now = 1_797_163_200;
+        let day = 24 * 3600;
+        let who = ("Ada", "ada@example.com");
+        commit_at(&directory, "a", "older", who, now - 30 * day);
+        commit_at(&directory, "b", "middle", who, now - 20 * day);
+        commit_at(&directory, "c", "recent", who, now - 10 * day);
+        let repository = Repository::open(&directory).unwrap();
+        let identity = Identity::default();
+
+        let capped = history_limited(&repository, &identity, now, 2);
+        assert_eq!(capped.activity.iter().sum::<u32>(), 2);
+        assert_eq!(capped.cutoff, now - 20 * day);
+
+        let full = history_limited(&repository, &identity, now, 10);
+        assert_eq!(full.activity.iter().sum::<u32>(), 3);
+        assert_eq!(full.cutoff, 0);
         let _ = fs::remove_dir_all(&directory);
     }
 
