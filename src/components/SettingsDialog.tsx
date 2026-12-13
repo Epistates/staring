@@ -1,16 +1,33 @@
-import { useState } from "react";
-import {
-  Check,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  KeyRound,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, ExternalLink, Eye, EyeOff, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { GitHubUser, Settings } from "../types";
-import { Modal, Spinner } from "./ui";
+import { formatDate } from "../format";
+import type { Density, GitHubUser, InstalledApps, Settings, SettingsPatch } from "../types";
+import { Button, Modal } from "./ui";
+
+function Field({
+  label,
+  help,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  help?: React.ReactNode;
+  htmlFor?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={htmlFor}>
+        {label}
+      </label>
+      <div className="field-control">
+        {children}
+        {help && <p className="field-help">{help}</p>}
+      </div>
+    </div>
+  );
+}
 
 export function SettingsDialog({
   settings,
@@ -37,25 +54,36 @@ export function SettingsDialog({
   const [cleared, setCleared] = useState(false);
   const [keepSynced, setKeepSynced] = useState(settings.keepSynced);
   const [syncIntervalHours, setSyncIntervalHours] = useState(settings.syncIntervalHours);
+  const [editor, setEditor] = useState(settings.editor ?? "");
+  const [terminal, setTerminal] = useState(settings.terminal ?? "");
+  const [density, setDensity] = useState<Density>(settings.density === "compact" ? "compact" : "comfortable");
+  const [apps, setApps] = useState<InstalledApps | null>(null);
+
+  useEffect(() => {
+    api
+      .detectApps()
+      .then(setApps)
+      .catch(() => setApps({ editors: [], terminals: [] }));
+  }, []);
 
   async function save() {
     setSaving(true);
     setError(null);
     try {
-      const tokenChanged = (settings.githubToken ?? "") !== token.trim();
-      const next = await api.saveSettings({
-        ...settings,
-        githubToken: token.trim() || null,
+      const nextToken = token.trim() || null;
+      const tokenChanged = (settings.githubToken ?? null) !== nextToken;
+      const patch: SettingsPatch = {
         keepSynced,
         syncIntervalHours,
-      });
+        editor: editor || null,
+        terminal: terminal || null,
+        density,
+      };
+      if (tokenChanged) patch.githubToken = nextToken;
+      const next = await api.updateSettings(patch);
       onSaved(next);
       onNotify(
-        tokenChanged
-          ? next.githubToken
-            ? "GitHub token saved."
-            : "GitHub token removed."
-          : "Settings saved.",
+        tokenChanged ? (nextToken ? "GitHub token saved." : "GitHub token removed.") : "Settings saved.",
       );
       onClose();
     } catch (reason) {
@@ -71,8 +99,7 @@ export function SettingsDialog({
     setError(null);
     setUser(null);
     try {
-      const result = await api.githubValidateToken(token.trim());
-      setUser(result);
+      setUser(await api.githubValidateToken(token.trim()));
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -86,9 +113,10 @@ export function SettingsDialog({
       const detected = await api.detectGithubToken();
       if (detected) {
         setToken(detected);
+        setUser(null);
         onNotify("Found a token from the GitHub CLI.");
       } else {
-        onNotify("No GitHub CLI token found.", "error");
+        onNotify("No GitHub CLI token found. Run `gh auth login` first.", "error");
       }
     } catch (reason) {
       onNotify(String(reason), "error");
@@ -108,132 +136,167 @@ export function SettingsDialog({
     }
   }
 
+  const appOptions = (choices: InstalledApps["editors"] | undefined, current: string) => {
+    const list = choices ?? [];
+    const known = list.some((choice) => choice.id === current);
+    return (
+      <>
+        <option value="">Automatic</option>
+        {current && !known && <option value={current}>{current}</option>}
+        {list.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+      </>
+    );
+  };
+
   return (
-    <Modal title="Settings" onClose={onClose} width={620}>
-      <div className="settings-section">
-        <h3>
-          <KeyRound size={15} /> GitHub access
-        </h3>
-        <p className="settings-help">
-          A personal access token enables starred repositories and higher API limits. It is stored
-          locally in Staring's application data folder. For private repositories, use a token with
-          repository read access.
-        </p>
-        <label className="token-label" htmlFor="github-token">
-          Personal access token
-        </label>
-        <div className="token-row">
-          <input
-            id="github-token"
-            type={showToken ? "text" : "password"}
-            value={token}
-            onChange={(event) => {
-              setToken(event.currentTarget.value);
-              setUser(null);
-            }}
-            placeholder="github_pat_…"
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => setShowToken((show) => !show)}
-            title={showToken ? "Hide token" : "Show token"}
-          >
-            {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
-          </button>
-        </div>
-        <div className="settings-actions">
-          <button type="button" className="secondary-button" onClick={detect} disabled={detecting}>
-            {detecting ? <Spinner size={13} /> : null} Detect from gh CLI
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={validate}
-            disabled={!token.trim() || validating}
-          >
-            {validating ? <Spinner size={13} /> : <Check size={14} />} Test
-          </button>
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => onOpenUrl("https://github.com/settings/tokens")}
-          >
-            Create a token <ExternalLink size={12} />
-          </button>
-        </div>
-        {user && (
-          <div className="validation-success">
-            <Check size={14} /> Connected as <strong>{user.login}</strong>
-            {user.name ? ` (${user.name})` : ""}
-          </div>
-        )}
-        {error && <div className="error-banner">{error}</div>}
-      </div>
-
-      <div className="settings-section">
-        <h3>Cache</h3>
-        <p className="settings-help">
-          Repository metadata is cached for 12 hours, starred repositories for 30 minutes, and
-          READMEs for 24 hours. Expired data is still used when you are offline.
-        </p>
-        <button type="button" className="secondary-button danger" onClick={clearCache} disabled={cleared}>
-          <Trash2 size={14} /> {cleared ? "Cache cleared" : "Clear GitHub cache"}
-        </button>
-      </div>
-
-      <div className="settings-section">
-        <h3>
-          <RefreshCw size={15} /> Keep repositories synced
-        </h3>
-        <p className="settings-help">
-          While Staring is open, periodically fast-forward clean local branches from their
-          configured upstream. Dirty, conflicted, detached, diverged, and upstream-less repositories
-          are skipped with a warning. Syncs never reset, rebase, merge, or push.
-        </p>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={keepSynced}
-            onChange={(event) => setKeepSynced(event.currentTarget.checked)}
-          />
-          <span>
-            <strong>Enable automatic Git sync</strong>
-            <small>Also checks shortly after opening Staring.</small>
-          </span>
-        </label>
-        <label className="token-label" htmlFor="sync-interval">
-          Sync frequency
-        </label>
-        <select
-          id="sync-interval"
-          className="settings-select"
-          value={syncIntervalHours}
-          onChange={(event) => setSyncIntervalHours(Number(event.currentTarget.value))}
-          disabled={!keepSynced}
+    <Modal
+      title="Settings"
+      onClose={onClose}
+      width={640}
+      className="settings-modal"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void save()} busy={saving} disabled={saving}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <section className="settings-section">
+        <h3>Apps</h3>
+        <Field
+          label="Editor"
+          htmlFor="settings-editor"
+          help={apps && apps.editors.length === 0 ? "No known editors found in Applications." : "Used by Open in Editor (⌘E)."}
         >
-          <option value={6}>Every 6 hours</option>
-          <option value={12}>Every 12 hours</option>
-          <option value={24}>Daily</option>
-          <option value={168}>Weekly</option>
-        </select>
-        {settings.lastAutoSyncAt && (
-          <p className="settings-footnote">
-            Last automatic sync: {new Date(settings.lastAutoSyncAt * 1000).toLocaleString()}
-          </p>
-        )}
-      </div>
+          <select id="settings-editor" value={editor} onChange={(event) => setEditor(event.currentTarget.value)}>
+            {appOptions(apps?.editors, editor)}
+          </select>
+        </Field>
+        <Field label="Terminal" htmlFor="settings-terminal" help="Used by Open in Terminal (⌘T).">
+          <select id="settings-terminal" value={terminal} onChange={(event) => setTerminal(event.currentTarget.value)}>
+            {appOptions(apps?.terminals, terminal)}
+          </select>
+        </Field>
+        <Field label="List density">
+          <div className="segmented" role="radiogroup" aria-label="List density">
+            {(["comfortable", "compact"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={density === value}
+                className={density === value ? "active" : undefined}
+                onClick={() => setDensity(value)}
+              >
+                {value === "comfortable" ? "Comfortable" : "Compact"}
+              </button>
+            ))}
+          </div>
+        </Field>
+      </section>
 
-      <div className="modal-footer">
-        <button type="button" className="secondary-button" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" className="primary-button" onClick={save} disabled={saving}>
-          {saving ? <Spinner size={14} /> : null} Save
-        </button>
-      </div>
+      <section className="settings-section">
+        <h3>GitHub</h3>
+        <Field
+          label="Access token"
+          htmlFor="github-token"
+          help={
+            <>
+              Enables Stars, descriptions and star counts for your repositories, and higher API limits. Stored
+              only in Staring's data folder.{" "}
+              <button type="button" className="link-button" onClick={() => onOpenUrl("https://github.com/settings/tokens")}>
+                Create a token <ExternalLink size={11} />
+              </button>
+            </>
+          }
+        >
+          <div className="input-group">
+            <input
+              id="github-token"
+              type={showToken ? "text" : "password"}
+              value={token}
+              onChange={(event) => {
+                setToken(event.currentTarget.value);
+                setUser(null);
+              }}
+              placeholder="github_pat_…"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              className="input-addon"
+              onClick={() => setShowToken((show) => !show)}
+              aria-label={showToken ? "Hide token" : "Show token"}
+            >
+              {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          </div>
+          <div className="field-actions">
+            <Button onClick={() => void detect()} busy={detecting} disabled={detecting}>
+              Use GitHub CLI token
+            </Button>
+            <Button icon={Check} onClick={() => void validate()} busy={validating} disabled={!token.trim() || validating}>
+              Test
+            </Button>
+            {user && (
+              <span className="field-success">
+                <Check size={13} /> Connected as <strong>{user.login}</strong>
+              </span>
+            )}
+          </div>
+        </Field>
+        <Field
+          label="Cache"
+          help="Metadata is cached for 12 hours, stars for 30 minutes and READMEs for 24 hours. Cached data is used when offline."
+        >
+          <div className="field-actions">
+            <Button icon={Trash2} variant="danger" onClick={() => void clearCache()} disabled={cleared}>
+              {cleared ? "Cache cleared" : "Clear GitHub cache"}
+            </Button>
+          </div>
+        </Field>
+      </section>
+
+      <section className="settings-section">
+        <h3>Sync</h3>
+        <Field
+          label="Keep synced"
+          help="While Staring is open, fast-forward clean branches from their upstream. Repositories with uncommitted work, conflicts, a detached HEAD, diverged history or no upstream are skipped. Staring never resets, rebases, merges or pushes."
+        >
+          <label className="switch-row">
+            <input type="checkbox" checked={keepSynced} onChange={(event) => setKeepSynced(event.currentTarget.checked)} />
+            <span>Pull automatically</span>
+            <select
+              aria-label="Sync frequency"
+              value={syncIntervalHours}
+              onChange={(event) => setSyncIntervalHours(Number(event.currentTarget.value))}
+              disabled={!keepSynced}
+            >
+              <option value={6}>every 6 hours</option>
+              <option value={12}>every 12 hours</option>
+              <option value={24}>daily</option>
+              <option value={168}>weekly</option>
+            </select>
+          </label>
+          {(settings.lastAutoSyncAt || settings.lastGitSyncAt) && (
+            <p className="field-help">
+              {settings.lastGitSyncAt ? `Last pull ${formatDate(settings.lastGitSyncAt)}. ` : ""}
+              {settings.lastAutoSyncAt ? `Last automatic pull ${formatDate(settings.lastAutoSyncAt)}.` : ""}
+            </p>
+          )}
+        </Field>
+      </section>
+
+      {error && <div className="error-banner">{error}</div>}
     </Modal>
   );
 }

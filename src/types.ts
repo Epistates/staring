@@ -26,6 +26,11 @@ export interface GitRepoStatus {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Tracked files with staged or unstaged changes. */
+  changes: number;
+  /** Untracked files and folders. */
+  untracked: number;
+  stashes: number;
 }
 
 export interface GitHubRepo {
@@ -74,6 +79,15 @@ export interface RepoSummary {
   stars: number | null;
   isStarred: boolean;
   github: GitHubRepo | null;
+  /** Commits per week, oldest first; the last entry is the week starting at `activityWeek`. */
+  activity: number[];
+  /** Unix seconds of the Monday (UTC) that starts the last activity bucket. */
+  activityWeek: number;
+  /** Oldest commit counted when history was too long to count in full. */
+  activityCutoff?: number;
+  /** Recent history includes commits by the user's Git identity. */
+  mine: boolean;
+  scannedAt: number;
 }
 
 export interface ScriptEntry {
@@ -92,10 +106,51 @@ export interface ManifestInfo {
   scripts: ScriptEntry[];
 }
 
+export interface CommitEntry {
+  id: string;
+  summary: string;
+  author: string;
+  timestamp: number;
+  mine: boolean;
+}
+
+export type FileChangeKind =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "typechange"
+  | "untracked"
+  | "conflicted";
+
+export interface FileChange {
+  path: string;
+  kind: FileChangeKind;
+  staged: boolean;
+}
+
+export interface BranchInfo {
+  name: string;
+  current: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  timestamp: number;
+}
+
+export interface RemoteInfo {
+  name: string;
+  url: string;
+}
+
 export interface RepoDetails extends RepoSummary {
   readmeMarkdown: string | null;
   manifestInfo: ManifestInfo | null;
   fileCount: number;
+  recentCommits: CommitEntry[];
+  changes: FileChange[];
+  branches: BranchInfo[];
+  remotes: RemoteInfo[];
 }
 
 export interface FileEntry {
@@ -113,6 +168,8 @@ export interface FileContent {
   isBinary: boolean;
 }
 
+export type Density = "comfortable" | "compact";
+
 export interface Settings {
   githubToken: string | null;
   recentRoots: string[];
@@ -124,7 +181,24 @@ export interface Settings {
   syncIntervalHours: number;
   lastAutoSyncAt: number | null;
   lastGitSyncAt: number | null;
+  editor: string | null;
+  terminal: string | null;
+  density: string;
 }
+
+export type SettingsPatch = Partial<
+  Pick<
+    Settings,
+    | "githubToken"
+    | "grouping"
+    | "sort"
+    | "keepSynced"
+    | "syncIntervalHours"
+    | "editor"
+    | "terminal"
+    | "density"
+  >
+>;
 
 export interface GitHubUser {
   login: string;
@@ -132,13 +206,19 @@ export interface GitHubUser {
   name: string | null;
 }
 
+export interface ScanResult {
+  repos: RepoSummary[];
+  missing: string[];
+}
+
 export interface ScanProgress {
+  scanId: number;
   scanned: number;
   found: number;
   current: string;
 }
 
-export interface GitHubSyncProgress {
+export interface ProgressEvent {
   done: number;
   total: number;
   current: string;
@@ -150,17 +230,12 @@ export interface GitHubSyncIssue {
 }
 
 export interface GitHubSyncReport {
-  repos: RepoSummary[];
+  repos: GitHubRepo[];
   issues: GitHubSyncIssue[];
+  stopped: string | null;
 }
 
-export interface GitSyncProgress {
-  done: number;
-  total: number;
-  current: string;
-}
-
-export type GitSyncState = "updated" | "upToDate" | "skipped" | "failed";
+export type GitSyncState = "updated" | "upToDate" | "incoming" | "skipped" | "failed";
 
 export interface GitSyncResult {
   path: string;
@@ -169,20 +244,17 @@ export interface GitSyncResult {
   message: string;
   from: string | null;
   to: string | null;
+  status: GitRepoStatus | null;
 }
 
 export interface GitSyncReport {
+  operation: "pull" | "fetch";
   results: GitSyncResult[];
   updated: number;
   upToDate: number;
+  incoming: number;
   skipped: number;
   failed: number;
-}
-
-export interface CloneProgress {
-  done: number;
-  total: number;
-  current: string;
 }
 
 export type CloneState = "cloned" | "skipped" | "failed";
@@ -202,7 +274,25 @@ export interface CloneReport {
   failed: number;
 }
 
-export type ModeId = "library" | "stars";
-export type Grouping = "none" | "language" | "folder" | "root" | "tag";
-export type SortKey = "name" | "activity" | "stars" | "language";
-export type StatusFilter = "all" | "attention" | "behind" | "dirty" | "ahead" | "no-upstream";
+export interface AppChoice {
+  id: string;
+  label: string;
+}
+
+export interface InstalledApps {
+  editors: AppChoice[];
+  terminals: AppChoice[];
+}
+
+export interface ReadmeMatch {
+  id: string;
+  snippet: string;
+}
+
+export interface RepoLocation {
+  path: string;
+  root: string;
+}
+
+export type Grouping = "none" | "age" | "language" | "root" | "folder" | "owner" | "tag";
+export type SortKey = "name" | "activity" | "busy" | "stars" | "language";

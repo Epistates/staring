@@ -1,351 +1,368 @@
+import { useState, type ReactNode } from "react";
 import {
-  Check,
+  AlertTriangle,
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  CircleDot,
+  CloudOff,
+  Command,
   Download,
-  FolderGit2,
-  FolderOpen,
-  RefreshCw,
-  Search,
+  Eye,
+  FolderPlus,
+  Folders,
+  GitBranchPlus,
+  Hourglass,
+  Layers,
+  LayoutDashboard,
+  Plus,
   Settings,
+  Sparkles,
   Star,
   Tag,
-  Telescope,
+  Trash2,
+  User,
+  Users,
   X,
 } from "lucide-react";
-import { MODES } from "../modes";
-import type {
-  Grouping,
-  ModeId,
-  Settings as AppSettings,
-  SortKey,
-  StatusFilter,
-} from "../types";
-import { IconButton, LanguageDot, Spinner } from "./ui";
+import type { LucideIcon } from "lucide-react";
+import { formatCount, formatNumber } from "../format";
+import type { CountedName, Facets, SmartViewId } from "../library";
+import { baseName, displayPath } from "../paths";
+import { IconButton, LanguageDot, Menu, cx, type MenuEntry } from "./ui";
 
-interface LanguageFilter {
-  name: string;
-  color: string;
-  count: number;
-}
+export type ViewId = SmartViewId | "overview" | "stars";
 
-interface SidebarProps {
-  mode: ModeId;
-  setMode: (mode: ModeId) => void;
-  settings: AppSettings;
-  activeRoots: string[];
-  rootCounts: Record<string, number>;
-  scanning: boolean;
-  scanStatus: string;
-  onOpenDirectory: () => void;
-  onToggleRoot: (root: string) => void;
-  onOnlyRoot: (root: string) => void;
-  onRemoveRoot: (root: string) => void;
-  onClearRoots: () => void;
-  onSelectAllRoots: () => void;
-  onRescan: () => void;
-  onClone: () => void;
-  search: string;
-  setSearch: (value: string) => void;
-  searchRef: React.RefObject<HTMLInputElement | null>;
-  grouping: Grouping;
-  setGrouping: (grouping: Grouping) => void;
-  sort: SortKey;
-  setSort: (sort: SortKey) => void;
-  statusFilter: StatusFilter;
-  setStatusFilter: (status: StatusFilter) => void;
-  languages: LanguageFilter[];
-  languageFilter: string[];
-  toggleLanguage: (language: string) => void;
-  tags: string[];
-  tagFilter: string[];
-  toggleTag: (tag: string) => void;
-  repoCount: number;
-  onOpenSettings: () => void;
-}
+const VIEW_ICONS: Record<ViewId, LucideIcon> = {
+  overview: LayoutDashboard,
+  all: Layers,
+  recent: Sparkles,
+  mine: User,
+  others: Users,
+  dormant: Hourglass,
+  uncommitted: CircleDot,
+  unpushed: ArrowUp,
+  stashed: Archive,
+  behind: ArrowDown,
+  noRemote: CloudOff,
+  offTrack: GitBranchPlus,
+  stars: Star,
+};
 
-export function Sidebar({
-  mode,
-  setMode,
-  settings,
-  activeRoots,
-  rootCounts,
-  scanning,
-  scanStatus,
-  onOpenDirectory,
-  onToggleRoot,
-  onOnlyRoot,
-  onRemoveRoot,
-  onClearRoots,
-  onSelectAllRoots,
-  onRescan,
-  onClone,
-  search,
-  setSearch,
-  searchRef,
-  grouping,
-  setGrouping,
-  sort,
-  setSort,
-  statusFilter,
-  setStatusFilter,
-  languages,
-  languageFilter,
-  toggleLanguage,
-  tags,
-  tagFilter,
-  toggleTag,
-  repoCount,
-  onOpenSettings,
-}: SidebarProps) {
+const LIBRARY_VIEWS: { id: ViewId; label: string; hint: string }[] = [
+  { id: "overview", label: "Overview", hint: "A summary of everything in the active folders" },
+  { id: "all", label: "All repositories", hint: "Every repository in the active folders" },
+  { id: "recent", label: "Recently active", hint: "Commits in the last 30 days" },
+  { id: "mine", label: "Yours", hint: "Recent history includes commits by your Git identity" },
+  { id: "others", label: "From others", hint: "No recent commits by your Git identity" },
+  { id: "dormant", label: "Dormant", hint: "No commits in over a year" },
+];
+
+const ATTENTION_VIEWS: { id: ViewId; label: string; hint: string; tone: string }[] = [
+  { id: "uncommitted", label: "Uncommitted", hint: "Changed or untracked files not yet committed", tone: "warn" },
+  { id: "unpushed", label: "Unpushed", hint: "Commits that are not on the upstream branch", tone: "ahead" },
+  { id: "stashed", label: "Stashed", hint: "Work saved in git stash", tone: "warn" },
+  { id: "behind", label: "Behind", hint: "The upstream branch has commits to pull", tone: "behind" },
+  { id: "noRemote", label: "No remote", hint: "Not backed up to any remote", tone: "muted" },
+  { id: "offTrack", label: "Not tracking", hint: "Detached HEAD, or a branch without an upstream", tone: "muted" },
+];
+
+function NavItem({
+  icon: Icon,
+  label,
+  count,
+  active,
+  onClick,
+  title,
+  tone,
+  dim,
+  trailing,
+}: {
+  icon: LucideIcon;
+  label: string;
+  count?: number | string;
+  active: boolean;
+  onClick: () => void;
+  title?: string;
+  tone?: string;
+  dim?: boolean;
+  trailing?: ReactNode;
+}) {
   return (
-    <aside className="sidebar">
-      <div className="brand-row">
-        <div className="brand">
-          <Telescope size={20} />
-          <span>Staring</span>
-        </div>
-        <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
-      </div>
+    <button
+      type="button"
+      className={cx("nav-item", active && "active", dim && "dim", tone && `tone-${tone}`)}
+      onClick={onClick}
+      title={title}
+      aria-current={active ? "page" : undefined}
+    >
+      <Icon size={15} strokeWidth={1.75} className="nav-icon" />
+      <span className="nav-label">{label}</span>
+      {trailing}
+      {count !== undefined && <span className="nav-count">{count}</span>}
+    </button>
+  );
+}
 
-      <div className="mode-switch">
-        {MODES.map((definition) => {
-          const Icon = definition.icon;
-          return (
-            <button
-              key={definition.id}
-              type="button"
-              className={`mode-button ${mode === definition.id ? "active" : ""}`}
-              onClick={() => setMode(definition.id)}
-              title={definition.description}
-            >
-              <Icon size={15} />
-              {definition.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {mode === "library" && (
-        <div className="source-picker">
+function Section({
+  title,
+  action,
+  children,
+  collapsible,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+  collapsible?: boolean;
+}) {
+  const storageKey = `staring.section.${title}`;
+  const [open, setOpen] = useState(() => localStorage.getItem(storageKey) !== "closed");
+  return (
+    <section className="nav-section">
+      <div className="nav-section-header">
+        {collapsible ? (
           <button
             type="button"
-            className="open-folder-button"
-            onClick={onOpenDirectory}
-            disabled={scanning}
-            title="Open a folder (⌘O)"
+            className="nav-section-title"
+            onClick={() => {
+              setOpen(!open);
+              localStorage.setItem(storageKey, open ? "closed" : "open");
+            }}
+            aria-expanded={open}
           >
-            <FolderOpen size={16} />
-            <span>Open folder</span>
-          </button>
-          <div className="source-actions">
-            <IconButton icon={Download} label="Clone repositories" onClick={onClone} />
-            <IconButton
-              icon={RefreshCw}
-              label="Rescan active folders"
-              onClick={onRescan}
-              disabled={activeRoots.length === 0 || scanning}
-            />
-          </div>
-        </div>
-      )}
-      {mode === "library" && scanning && (
-        <div className="scan-status">
-          <Spinner size={13} />
-          <span>{scanStatus || "Scanning…"}</span>
-        </div>
-      )}
-
-      <div className="search-box">
-        <Search size={15} />
-        <input
-          ref={searchRef}
-          value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
-          placeholder={mode === "library" ? "Search repositories…" : "Search starred…"}
-          spellCheck={false}
-        />
-        {search ? (
-          <button type="button" onClick={() => setSearch("")} aria-label="Clear search">
-            <X size={14} />
+            {title}
           </button>
         ) : (
-          <kbd>⌘K</kbd>
+          <span className="nav-section-title">{title}</span>
         )}
+        {action}
+      </div>
+      {open && children}
+    </section>
+  );
+}
+
+export interface SidebarProps {
+  view: ViewId;
+  onSelectView: (view: ViewId) => void;
+  counts: Record<SmartViewId, number>;
+  showOwnership: boolean;
+  recentRoots: string[];
+  activeRoots: string[];
+  rootCounts: Record<string, number>;
+  missingRoots: string[];
+  onToggleRoot: (root: string) => void;
+  onOnlyRoot: (root: string) => void;
+  onForgetRoot: (root: string) => void;
+  onRevealRoot: (root: string) => void;
+  onAddRoot: () => void;
+  onClone: () => void;
+  languages: CountedName[];
+  tags: CountedName[];
+  facets: Facets;
+  onToggleFacet: (kind: keyof Facets, value: string) => void;
+  starsCount: number | null;
+  onOpenSettings: () => void;
+  onOpenPalette: () => void;
+  status: ReactNode;
+}
+
+export function Sidebar(props: SidebarProps) {
+  const {
+    view,
+    onSelectView,
+    counts,
+    showOwnership,
+    recentRoots,
+    activeRoots,
+    rootCounts,
+    missingRoots,
+    languages,
+    tags,
+    facets,
+    onToggleFacet,
+  } = props;
+  const [showAllLanguages, setShowAllLanguages] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; root: string } | null>(null);
+  const visibleLanguages = showAllLanguages ? languages : languages.slice(0, 7);
+
+  const rootMenu = (root: string): MenuEntry[] => [
+    {
+      id: "toggle",
+      label: activeRoots.includes(root) ? "Hide from library" : "Show in library",
+      icon: Eye,
+      onSelect: () => props.onToggleRoot(root),
+    },
+    { id: "only", label: "Show only this folder", icon: Folders, onSelect: () => props.onOnlyRoot(root) },
+    { id: "reveal", label: "Reveal in Finder", icon: FolderPlus, onSelect: () => props.onRevealRoot(root) },
+    "separator",
+    { id: "forget", label: "Forget folder", icon: Trash2, danger: true, onSelect: () => props.onForgetRoot(root) },
+  ];
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-titlebar" data-tauri-drag-region>
+        <div className="sidebar-tools">
+          <IconButton icon={Command} label="Command palette (⌘K)" onClick={props.onOpenPalette} size={14} />
+          <IconButton icon={Settings} label="Settings (⌘,)" onClick={props.onOpenSettings} size={14} />
+        </div>
+      </div>
+      <div className="brand" data-tauri-drag-region>
+        <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden>
+          <path d="M12 1.5c.6 5.4 3.1 8 10.5 10.5C15.1 14.5 12.6 17.1 12 22.5 11.4 17.1 8.9 14.5 1.5 12 8.9 9.5 11.4 6.9 12 1.5Z" />
+        </svg>
+        <span>Staring</span>
       </div>
 
-      {mode === "library" && (
-        <div className="sidebar-scroll">
-          <div className="filter-group">
-            <div className="filter-label folder-label">
-              <span>Folders</span>
-              {settings.recentRoots.length > 0 && (
-                <span className="folder-label-actions">
+      <nav className="sidebar-scroll" aria-label="Library">
+        <Section title="Library">
+          {LIBRARY_VIEWS.filter((item) => showOwnership || (item.id !== "mine" && item.id !== "others")).map(
+            (item) => (
+              <NavItem
+                key={item.id}
+                icon={VIEW_ICONS[item.id]}
+                label={item.label}
+                title={item.hint}
+                count={item.id === "overview" ? undefined : formatCount(counts[item.id as SmartViewId] ?? 0)}
+                active={view === item.id}
+                onClick={() => onSelectView(item.id)}
+              />
+            ),
+          )}
+        </Section>
+
+        <Section title="Needs attention" collapsible>
+          {ATTENTION_VIEWS.map((item) => {
+            const count = counts[item.id as SmartViewId] ?? 0;
+            return (
+              <NavItem
+                key={item.id}
+                icon={VIEW_ICONS[item.id]}
+                label={item.label}
+                title={item.hint}
+                count={formatCount(count)}
+                tone={count > 0 ? item.tone : undefined}
+                dim={count === 0}
+                active={view === item.id}
+                onClick={() => onSelectView(item.id)}
+              />
+            );
+          })}
+        </Section>
+
+        <Section
+          title="Folders"
+          collapsible
+          action={
+            <span className="nav-section-actions">
+              <IconButton icon={Download} label="Clone repositories…" onClick={props.onClone} size={13} />
+              <IconButton icon={Plus} label="Add folder… (⌘O)" onClick={props.onAddRoot} size={13} />
+            </span>
+          }
+        >
+          {recentRoots.length === 0 ? (
+            <button type="button" className="nav-empty" onClick={props.onAddRoot}>
+              Add a folder that contains repositories
+            </button>
+          ) : (
+            recentRoots.map((root) => {
+              const active = activeRoots.includes(root);
+              const missing = missingRoots.includes(root);
+              return (
+                <div
+                  key={root}
+                  className={cx("folder-row", active && "active", missing && "missing")}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setMenu({ x: event.clientX, y: event.clientY, root });
+                  }}
+                >
                   <button
                     type="button"
-                    onClick={onSelectAllRoots}
-                    disabled={scanning}
-                    title="Activate every remembered folder"
+                    className="folder-toggle"
+                    onClick={() => props.onToggleRoot(root)}
+                    title={`${displayPath(root)}${missing ? " (missing)" : ""}\nClick to ${active ? "hide" : "show"}. Right-click for more.`}
+                    aria-pressed={active}
                   >
-                    All
+                    <span className={cx("check", active && "checked")} aria-hidden />
+                    <span className="nav-label">{baseName(root)}</span>
+                    {missing ? (
+                      <AlertTriangle size={12} className="folder-missing" aria-label="Missing" />
+                    ) : (
+                      active && <span className="nav-count">{formatCount(rootCounts[root] ?? 0)}</span>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={onClearRoots}
-                    disabled={scanning}
-                    title="Forget all remembered folders"
-                  >
-                    Clear
-                  </button>
-                </span>
-              )}
-            </div>
-            {settings.recentRoots.length === 0 ? (
-              <p className="folder-empty">Opened folders are remembered here.</p>
-            ) : (
-              <div className="folder-list">
-                {settings.recentRoots.map((recent) => {
-                  const active = activeRoots.includes(recent);
-                  const name = recent.split(/[\\/]/).filter(Boolean).pop() ?? recent;
-                  const soleActive = activeRoots.length === 1 && activeRoots[0] === recent;
-                  return (
-                    <div
-                      key={recent}
-                      className={`folder-row ${active ? "active" : ""}`}
-                      title={recent}
-                    >
-                      <button
-                        type="button"
-                        className="folder-toggle"
-                        onClick={() => onToggleRoot(recent)}
-                        disabled={scanning}
-                      >
-                        <span className={`folder-check ${active ? "checked" : ""}`}>
-                          {active && <Check size={10} />}
-                        </span>
-                        <FolderGit2 size={13} />
-                        <span className="folder-name">{name}</span>
-                        {active && (
-                          <span className="folder-count">{rootCounts[recent] ?? 0}</span>
-                        )}
-                      </button>
-                      {!soleActive && (
-                        <button
-                          type="button"
-                          className="folder-only"
-                          onClick={() => onOnlyRoot(recent)}
-                          disabled={scanning}
-                        >
-                          Only
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="folder-remove"
-                        onClick={() => onRemoveRoot(recent)}
-                        disabled={scanning}
-                        aria-label={`Remove ${name}`}
-                        title="Remove from remembered folders"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                  <IconButton
+                    icon={X}
+                    size={12}
+                    className="folder-forget"
+                    label={`Forget ${baseName(root)}`}
+                    onClick={() => props.onForgetRoot(root)}
+                  />
+                </div>
+              );
+            })
+          )}
+        </Section>
+
+        {languages.length > 0 && (
+          <Section title="Languages" collapsible>
+            {visibleLanguages.map((language) => (
+              <button
+                key={language.name}
+                type="button"
+                className={cx("facet-item", facets.languages.includes(language.name) && "active")}
+                onClick={() => onToggleFacet("languages", language.name)}
+                aria-pressed={facets.languages.includes(language.name)}
+              >
+                <LanguageDot color={language.color ?? "#8b949e"} />
+                <span className="nav-label">{language.name}</span>
+                <span className="nav-count">{formatCount(language.count)}</span>
+              </button>
+            ))}
+            {languages.length > 7 && (
+              <button type="button" className="nav-more" onClick={() => setShowAllLanguages(!showAllLanguages)}>
+                {showAllLanguages ? "Show fewer" : `Show all ${languages.length}`}
+              </button>
             )}
-          </div>
+          </Section>
+        )}
 
-          <div className="filter-group">
-            <div className="filter-label">Group</div>
-            <div className="select-row">
-              <select value={grouping} onChange={(event) => setGrouping(event.currentTarget.value as Grouping)}>
-                <option value="none">None</option>
-                <option value="language">Language</option>
-                <option value="root">Source folder</option>
-                <option value="folder">Folder</option>
-                <option value="tag">Tag</option>
-              </select>
-              <select value={sort} onChange={(event) => setSort(event.currentTarget.value as SortKey)}>
-                <option value="name">Name</option>
-                <option value="activity">Recent activity</option>
-                <option value="stars">Stars</option>
-                <option value="language">Language</option>
-              </select>
-            </div>
-          </div>
+        {tags.length > 0 && (
+          <Section title="Tags" collapsible>
+            {tags.map((tag) => (
+              <button
+                key={tag.name}
+                type="button"
+                className={cx("facet-item", facets.tags.includes(tag.name) && "active")}
+                onClick={() => onToggleFacet("tags", tag.name)}
+                aria-pressed={facets.tags.includes(tag.name)}
+              >
+                <Tag size={13} strokeWidth={1.75} className="nav-icon" />
+                <span className="nav-label">{tag.name}</span>
+                <span className="nav-count">{formatCount(tag.count)}</span>
+              </button>
+            ))}
+          </Section>
+        )}
 
-          <div className="filter-group">
-            <div className="filter-label">Repository status</div>
-            <select
-              className="status-filter-select"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.currentTarget.value as StatusFilter)}
-            >
-              <option value="all">All repositories</option>
-              <option value="attention">Needs attention</option>
-              <option value="behind">Behind upstream</option>
-              <option value="ahead">Ahead of upstream</option>
-              <option value="dirty">Local changes</option>
-              <option value="no-upstream">No upstream</option>
-            </select>
-          </div>
+        <Section title="GitHub">
+          <NavItem
+            icon={Star}
+            label="Stars"
+            title="Your starred repositories on GitHub"
+            count={props.starsCount !== null ? formatNumber(props.starsCount) : undefined}
+            active={view === "stars"}
+            onClick={() => onSelectView("stars")}
+          />
+        </Section>
+      </nav>
 
-          {languages.length > 0 && (
-            <div className="filter-group">
-              <div className="filter-label">Languages</div>
-              <div className="chip-list">
-                {languages.map((language) => (
-                  <button
-                    key={language.name}
-                    type="button"
-                    className={`filter-chip ${languageFilter.includes(language.name) ? "active" : ""}`}
-                    onClick={() => toggleLanguage(language.name)}
-                  >
-                    <LanguageDot color={language.color} size={8} />
-                    {language.name}
-                    <span>{language.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+      <div className="sidebar-status">{props.status}</div>
 
-          {tags.length > 0 && (
-            <div className="filter-group">
-              <div className="filter-label">
-                <Tag size={11} /> Tags
-              </div>
-              <div className="chip-list">
-                {tags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    className={`filter-chip ${tagFilter.includes(tag) ? "active" : ""}`}
-                    onClick={() => toggleTag(tag)}
-                  >
-                    {tag}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+      {menu && (
+        <Menu x={menu.x} y={menu.y} entries={rootMenu(menu.root)} onClose={() => setMenu(null)} />
       )}
-
-      {mode === "stars" && (
-        <div className="sidebar-scroll">
-          <div className="stars-sidebar-note">
-            <Star size={15} />
-            <p>
-              Your starred repositories are cached locally so you can browse them offline.
-              {!settings.githubToken && " Add a token in Settings to get started."}
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="sidebar-footer">
-        {mode === "library" ? `${repoCount} repositories` : "GitHub Stars"}
-      </div>
     </aside>
   );
 }

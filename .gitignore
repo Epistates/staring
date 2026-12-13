@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local development data (real scan dumps for browser previews)
+.dev/
+.worktrees/

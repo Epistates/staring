@@ -61,6 +61,8 @@ export function localSearchFields(repo: {
   languages: { name: string }[];
   tags: string[];
   primaryLanguage: string | null;
+  remote?: { owner: string | null; repo: string | null } | null;
+  branch?: string | null;
 }): SearchField[] {
   return [
     { text: repo.name, weight: 6 },
@@ -72,5 +74,10 @@ export function localSearchFields(repo: {
     { text: repo.languages.map((language) => language.name).join(" "), weight: 2 },
     { text: repo.tags.join(" "), weight: 4 },
     { text: repo.primaryLanguage ?? "", weight: 2 },
+    {
+      text: repo.remote?.owner ? `${repo.remote.owner}/${repo.remote.repo ?? ""}` : "",
+      weight: 2,
+    },
+    { text: repo.branch ?? "", weight: 1 },
   ];
 }

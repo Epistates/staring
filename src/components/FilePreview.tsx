@@ -1,56 +1,55 @@
-import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, ExternalLink, FolderOpen } from "lucide-react";
 import { api } from "../api";
-import type { FileContent } from "../types";
-import { Modal, Spinner } from "./ui";
+import { baseName, displayPath } from "../paths";
+import { FileView } from "./FileBrowser";
+import { Button, IconButton, Modal } from "./ui";
 
-export function FilePreview({ path, onClose }: { path: string; onClose: () => void }) {
-  const [file, setFile] = useState<FileContent | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const name = path.split("/").pop() || path;
-
-  useEffect(() => {
-    let cancelled = false;
-    setFile(null);
-    setError(null);
-    api
-      .readTextFile(path)
-      .then((result) => {
-        if (!cancelled) setFile(result);
-      })
-      .catch((reason) => {
-        if (!cancelled) setError(String(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [path]);
-
+/** A file opened from a README link or the working-tree change list. */
+export function FilePreview({
+  path,
+  onClose,
+  localFileUrl,
+  onOpenUrl,
+}: {
+  path: string;
+  onClose: () => void;
+  localFileUrl: (path: string) => string;
+  onOpenUrl: (url: string) => void;
+}) {
+  const [stack, setStack] = useState<string[]>([path]);
+  const current = stack[stack.length - 1];
   return (
-    <Modal title={name} onClose={onClose} width={860}>
-      <div className="file-preview-toolbar">
-        <span title={path}>{path}</span>
-        <button type="button" className="secondary-button" onClick={() => api.openPath(path)}>
-          <ExternalLink size={13} /> Open
-        </button>
-      </div>
-      {error && <div className="error-banner">{error}</div>}
-      {!file && !error && (
-        <div className="tree-loading">
-          <Spinner size={15} /> Loading file…
-        </div>
-      )}
-      {file?.isBinary && <div className="file-notice">Binary file preview is not available.</div>}
-      {file && !file.isBinary && (
-        <>
-          {file.truncated && (
-            <div className="file-notice">Showing the first 512 KB of this file.</div>
+    <Modal
+      title={
+        <span className="preview-title">
+          {stack.length > 1 && (
+            <IconButton icon={ArrowLeft} label="Back" size={14} onClick={() => setStack(stack.slice(0, -1))} />
           )}
-          <pre className="file-preview-content">
-            <code>{file.content}</code>
-          </pre>
+          {baseName(current)}
+        </span>
+      }
+      subtitle={<span className="mono">{displayPath(current)}</span>}
+      onClose={onClose}
+      width={900}
+      className="file-preview-modal"
+      footer={
+        <>
+          <Button icon={FolderOpen} onClick={() => api.revealPath(current)}>
+            Reveal in Finder
+          </Button>
+          <Button icon={ExternalLink} onClick={() => api.openPath(current)}>
+            Open with default app
+          </Button>
         </>
-      )}
+      }
+    >
+      <FileView
+        path={current}
+        localFileUrl={localFileUrl}
+        onOpenUrl={onOpenUrl}
+        onLocalLink={(next) => setStack([...stack, next])}
+      />
     </Modal>
   );
 }
