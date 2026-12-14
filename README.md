@@ -8,6 +8,8 @@ what each one is, how active it has been, and what needs your attention: uncommi
 unpushed commits, stashes, branches behind their upstream, and projects that were never backed up
 to a remote.
 
+![Staring showing a library of repositories, with the README, activity and languages of the selected one](docs/screenshot.png)
+
 ## Features
 
 **Overview.** A dashboard for the whole library: how many repositories you have, how many moved
@@ -49,13 +51,21 @@ this computer and accepts any other application (macOS) or command (Windows and 
 
 **Git, safely.** Fetch updates behind/ahead counts without touching working trees. Pull is
 fast-forward only: it never resets, rebases, merges, autostashes or pushes, and skips repositories
-with uncommitted work, conflicts, a detached HEAD, diverged history or no upstream. Both run on
-four repositories at a time with progress and a report you can filter and copy. *Keep synced*
-pulls on a schedule while the app is open.
+with uncommitted work, conflicts, a detached HEAD, diverged history or no upstream. Fetch and Pull
+sit in the sidebar footer for the whole library and in each repository's header, which also says
+when it was last fetched. Library-wide runs go four repositories at a time with progress and a
+report you can filter and copy.
 
-**Cloning.** Paste one repository per line (`owner/repo`, GitHub page links, HTTPS or SSH URLs)
-and Staring clones each into its own folder. Existing folders are never overwritten. Starred
-repositories you don't have yet can be cloned from the Stars view.
+Two optional settings keep things current while the app is open. *Keep fetched* quietly fetches one
+stale repository a minute, the one fetched longest ago first. *Keep synced* fast-forwards clean
+branches on a schedule. Both are off by default.
+
+**Cloning.** Type or paste one repository per line into the *Clone a repository…* field at the top
+of the sidebar (`owner/repo`, GitHub page links, HTTPS or SSH URLs); the Overview has the same
+field. `Return` clones everything in it; `Shift`+`Return` starts cloning and leaves the field open
+for the next one. Each clone goes into its own folder with a live progress bar, waits for a running
+fetch or pull instead of failing, and never overwrites an existing folder. Starred repositories
+you don't have yet can be cloned from the Stars view.
 
 **GitHub.** With a token, Staring adds descriptions, topics, star counts and licenses to local
 repositories, and lists your stars with their READMEs, marking the ones you already have.
@@ -137,7 +147,8 @@ Backend (`src-tauri/src`):
 Frontend (`src`):
 
 - `App.tsx` holds view state, selection, keyboard handling and Git/GitHub operations;
-  `useLibrary.ts` loads settings and repositories (cache first, then scan).
+  `useLibrary.ts` loads settings and repositories (cache first, then scan); `useCloneQueue.ts` and
+  `clone.ts` run the clone queue; `maintenance.ts` picks what background fetching does next.
 - `library.ts` defines the smart views, facets, grouping, sorting and dashboard statistics.
 - `components/` has the sidebar, list, detail pane, overview, stars, palette and dialogs;
   `charts.tsx` draws the sparklines, activity chart and pulse heatmap.
@@ -158,5 +169,6 @@ rate limit is low. Stars need a token. Tokens are stored in Staring's applicatio
 ## Git credentials
 
 Fetch, pull and clone use the installed `git` (Git for Windows on Windows) and your existing SSH
-agent, credential helper (such as Git Credential Manager) or `gh` setup. Staring never puts credentials in URLs and disables terminal prompts, so configure
-credentials before working with private repositories.
+agent, credential helper (such as Git Credential Manager) or `gh` setup. Staring never puts
+credentials in URLs and disables terminal prompts, so configure credentials before working with
+private repositories.
