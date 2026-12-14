@@ -8,6 +8,7 @@ import {
   uncountedWeeks,
   weekStart,
 } from "../src/activity";
+import { cloneName, cloneSources, isPending } from "../src/clone";
 import { resultDetail } from "../src/components/SyncReportDialog";
 import { withoutLeadingTitle } from "../src/markdown";
 import {
@@ -171,5 +172,40 @@ describe("resultDetail", () => {
       "Another repository uses this folder.",
     );
     expect(resultDetail({ ...base, state: "skipped", message: "tallowed: something" })).toBe("Tallowed: something");
+  });
+});
+
+describe("clone sources", () => {
+  test("splits typed and pasted lines", () => {
+    expect(cloneSources("  openai/codex \n\r\n\nhttps://github.com/a/b.git\n")).toEqual([
+      "openai/codex",
+      "https://github.com/a/b.git",
+    ]);
+  });
+
+  test("names repositories from shorthand, links and URLs", () => {
+    expect(cloneName("openai/codex")).toBe("codex");
+    expect(cloneName("https://github.com/openai/codex.git")).toBe("codex");
+    expect(cloneName("git@github.com:openai/codex.git")).toBe("codex");
+    expect(cloneName("https://github.com/openai/codex/tree/main/docs")).toBe("codex");
+    expect(cloneName("github.com/openai/codex")).toBe("codex");
+    expect(cloneName("ssh://git@gitlab.com/group/sub/project.git")).toBe("project");
+  });
+
+  test("treats a source already waiting in the same folder as pending", () => {
+    const job = {
+      id: "1",
+      source: "openai/codex",
+      root: "/work",
+      name: "codex",
+      state: "queued" as const,
+      fraction: null,
+      phase: null,
+      message: null,
+      path: null,
+    };
+    expect(isPending([job], "/work", "OpenAI/Codex ")).toBe(true);
+    expect(isPending([job], "/elsewhere", "openai/codex")).toBe(false);
+    expect(isPending([{ ...job, state: "cloned" }], "/work", "openai/codex")).toBe(false);
   });
 });

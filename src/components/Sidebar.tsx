@@ -7,7 +7,6 @@ import {
   CircleDot,
   CloudOff,
   Command,
-  Download,
   Eye,
   FolderPlus,
   Folders,
@@ -157,7 +156,8 @@ export interface SidebarProps {
   onForgetRoot: (root: string) => void;
   onRevealRoot: (root: string) => void;
   onAddRoot: () => void;
-  onClone: () => void;
+  /** The clone box, shown under the app name. */
+  cloneField: ReactNode;
   languages: CountedName[];
   tags: CountedName[];
   facets: Facets;
@@ -214,6 +214,7 @@ export function Sidebar(props: SidebarProps) {
         </svg>
         <span>Staring</span>
       </div>
+      {props.cloneField}
 
       <nav className="sidebar-scroll" aria-label="Library">
         <Section title="Library">
@@ -258,7 +259,6 @@ export function Sidebar(props: SidebarProps) {
           collapsible
           action={
             <span className="nav-section-actions">
-              <IconButton icon={Download} label="Clone repositories…" onClick={props.onClone} size={13} />
               <IconButton icon={Plus} label={withShortcut("Add folder…", "⌘O")} onClick={props.onAddRoot} size={13} />
             </span>
           }

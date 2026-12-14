@@ -68,7 +68,7 @@ pub fn run() {
             commands::pull_repository,
             commands::pull_repositories,
             commands::fetch_repositories,
-            commands::clone_repositories,
+            commands::clone_repository,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

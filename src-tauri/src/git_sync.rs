@@ -1,11 +1,11 @@
 use crate::git_info::GitInspection;
-use crate::models::{CloneRepoResult, CloneReport, GitSyncReport, GitSyncResult};
+use crate::models::{CloneRepoResult, GitSyncReport, GitSyncResult};
+use crate::process::background_command;
 use git2::Repository;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use crate::process::background_command;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -124,6 +124,99 @@ fn run_git(args: &[OsString], timeout: Duration) -> Result<GitOutput, String> {
         success: status.success(),
         stdout,
         stderr,
+    })
+}
+
+/// Runs Git like [`run_git`], but hands each line of standard error to
+/// `on_line` as it arrives. Git ends progress updates with a carriage return,
+/// so both `\r` and `\n` end a line. Progress lines are left out of the
+/// returned output so that failures read cleanly.
+fn run_git_streaming<F>(
+    args: &[OsString],
+    timeout: Duration,
+    mut on_line: F,
+) -> Result<GitOutput, String>
+where
+    F: FnMut(&str),
+{
+    use std::io::Read;
+    use std::sync::mpsc;
+
+    let mut child = background_command(git_binary())
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "Never")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not launch Git: {error}"))?;
+    let mut stderr = child.stderr.take().ok_or("Could not read Git output.")?;
+    let (sender, receiver) = mpsc::channel::<String>();
+    let reader = thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        let mut pending = Vec::new();
+        loop {
+            match stderr.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    for &byte in &buffer[..read] {
+                        if byte == b'\r' || byte == b'\n' {
+                            if !pending.is_empty() {
+                                let _ = sender.send(String::from_utf8_lossy(&pending).into_owned());
+                                pending.clear();
+                            }
+                        } else {
+                            pending.push(byte);
+                        }
+                    }
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let _ = sender.send(String::from_utf8_lossy(&pending).into_owned());
+        }
+    });
+
+    let mut kept = Vec::new();
+    let mut take = |line: String, kept: &mut Vec<String>| {
+        on_line(&line);
+        if parse_clone_stage(&line).is_none() {
+            kept.push(line);
+        }
+    };
+    let started = Instant::now();
+    let status = loop {
+        while let Ok(line) = receiver.try_recv() {
+            take(line, &mut kept);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "Git timed out after {} seconds.",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Could not wait for Git: {error}"));
+            }
+        }
+    };
+    let _ = reader.join();
+    for line in receiver.try_iter() {
+        take(line, &mut kept);
+    }
+    Ok(GitOutput {
+        success: status.success(),
+        stdout: String::new(),
+        stderr: kept.join("\n"),
     })
 }
 
@@ -541,135 +634,113 @@ fn parse_clone_source(source: &str) -> Result<CloneSource, String> {
     })
 }
 
-pub fn clone_repositories<F>(
-    root: &str,
-    sources: &[String],
-    mut progress: F,
-) -> Result<CloneReport, String>
+/// How far a clone has got, from Git's `--progress` output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloneStage {
+    pub phase: String,
+    /// Overall progress from 0 to 1, across all phases.
+    pub fraction: f32,
+}
+
+/// Reads one line of `git clone --progress` output, such as
+/// `Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s`. Downloading
+/// dominates a clone, so it gets most of the bar.
+pub fn parse_clone_stage(line: &str) -> Option<CloneStage> {
+    let line = line.trim().strip_prefix("remote: ").unwrap_or(line.trim());
+    let (phase, rest) = line.split_once(':')?;
+    let percent: f32 = rest.trim_start().split('%').next()?.trim().parse().ok()?;
+    let share = (percent / 100.0).clamp(0.0, 1.0);
+    let (start, span) = match phase {
+        "Enumerating objects" | "Counting objects" | "Compressing objects" => (0.0, 0.05),
+        "Receiving objects" => (0.05, 0.75),
+        "Resolving deltas" => (0.8, 0.15),
+        "Updating files" => (0.95, 0.05),
+        _ => return None,
+    };
+    Some(CloneStage {
+        phase: phase.to_string(),
+        fraction: start + span * share,
+    })
+}
+
+/// Clones one repository into a new folder under `root`, reporting progress
+/// as Git sends it. Existing folders are never touched.
+pub fn clone_repository<F>(root: &str, source: &str, mut progress: F) -> CloneRepoResult
 where
-    F: FnMut(usize, usize, String),
+    F: FnMut(CloneStage),
 {
-    if sources.len() > 200 {
-        return Err("Clone at most 200 repositories at a time.".to_string());
-    }
+    let failed = |name: Option<String>, message: String| CloneRepoResult {
+        source: source.to_string(),
+        name,
+        path: None,
+        state: "failed".to_string(),
+        message,
+    };
     let root_path = PathBuf::from(root);
     if !root_path.is_dir() {
-        return Err("Choose an existing destination folder.".to_string());
+        return failed(None, "Choose an existing destination folder.".to_string());
     }
     if root_path.join(".git").exists() {
-        return Err(
+        return failed(
+            None,
             "Choose a parent folder, not a folder that is itself a Git repository.".to_string(),
         );
     }
-
-    let total = sources.len();
-    let mut results = Vec::with_capacity(total);
-    let mut cloned = 0;
-    let mut skipped = 0;
-    let mut failed = 0;
-    let mut destinations = HashSet::new();
-
-    for (index, source) in sources.iter().enumerate() {
-        let parsed = parse_clone_source(source);
-        let current = parsed
-            .as_ref()
-            .map(|parsed| parsed.name.clone())
-            .unwrap_or_else(|_| source.clone());
-        progress(index, total, current);
-
-        let parsed = match parsed {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                failed += 1;
-                results.push(CloneRepoResult {
-                    source: source.clone(),
-                    name: None,
-                    path: None,
-                    state: "failed".to_string(),
-                    message: error,
-                });
-                continue;
-            }
+    let parsed = match parse_clone_source(source) {
+        Ok(parsed) => parsed,
+        Err(error) => return failed(None, error),
+    };
+    let destination = root_path.join(&parsed.name);
+    let destination_text = destination.to_string_lossy().to_string();
+    if destination.exists() {
+        return CloneRepoResult {
+            source: source.to_string(),
+            name: Some(parsed.name),
+            path: Some(destination_text),
+            state: "skipped".to_string(),
+            message: "Destination already exists; nothing was changed.".to_string(),
         };
-        let destination = root_path.join(&parsed.name);
-        if !destinations.insert(destination.clone()) {
-            skipped += 1;
-            results.push(CloneRepoResult {
-                source: source.clone(),
-                name: Some(parsed.name),
-                path: Some(destination.to_string_lossy().to_string()),
-                state: "skipped".to_string(),
-                message: "Another repository in this batch uses the same folder name.".to_string(),
-            });
-            continue;
-        }
-        if destination.exists() {
-            skipped += 1;
-            results.push(CloneRepoResult {
-                source: source.clone(),
-                name: Some(parsed.name),
-                path: Some(destination.to_string_lossy().to_string()),
-                state: "skipped".to_string(),
-                message: "Destination already exists; nothing was changed.".to_string(),
-            });
-            continue;
-        }
-
-        let args: Vec<OsString> = vec![
-            OsString::from("clone"),
-            OsString::from("--quiet"),
-            OsString::from("--"),
-            OsString::from(&parsed.url),
-            destination.as_os_str().to_os_string(),
-        ];
-        match run_git(&args, CLONE_TIMEOUT) {
-            Ok(output) if output.success => {
-                cloned += 1;
-                results.push(CloneRepoResult {
-                    source: source.clone(),
-                    name: Some(parsed.name),
-                    path: Some(destination.to_string_lossy().to_string()),
-                    state: "cloned".to_string(),
-                    message: "Cloned successfully.".to_string(),
-                });
-            }
-            Ok(output) => {
-                failed += 1;
-                let detail = output_detail(&output);
-                results.push(CloneRepoResult {
-                    source: source.clone(),
-                    name: Some(parsed.name),
-                    path: None,
-                    state: "failed".to_string(),
-                    message: if detail.is_empty() {
-                        "Git clone failed.".to_string()
-                    } else {
-                        detail
-                    },
-                });
-            }
-            Err(error) => {
-                failed += 1;
-                results.push(CloneRepoResult {
-                    source: source.clone(),
-                    name: Some(parsed.name),
-                    path: None,
-                    state: "failed".to_string(),
-                    message: error,
-                });
-            }
-        }
-        if index + 1 < total {
-            thread::sleep(BETWEEN_OPERATIONS);
-        }
     }
 
-    Ok(CloneReport {
-        results,
-        cloned,
-        skipped,
-        failed,
-    })
+    let args: Vec<OsString> = vec![
+        OsString::from("clone"),
+        OsString::from("--progress"),
+        OsString::from("--"),
+        OsString::from(&parsed.url),
+        destination.as_os_str().to_os_string(),
+    ];
+    let mut last_percent = None;
+    let outcome = run_git_streaming(&args, CLONE_TIMEOUT, |line| {
+        if let Some(stage) = parse_clone_stage(line) {
+            // Git repaints many times a second; only whole-percent changes matter.
+            let percent = (stage.fraction * 100.0) as u32;
+            if last_percent != Some(percent) {
+                last_percent = Some(percent);
+                progress(stage);
+            }
+        }
+    });
+    match outcome {
+        Ok(output) if output.success => CloneRepoResult {
+            source: source.to_string(),
+            name: Some(parsed.name),
+            path: Some(destination_text),
+            state: "cloned".to_string(),
+            message: "Cloned successfully.".to_string(),
+        },
+        Ok(output) => {
+            let detail = output_detail(&output);
+            failed(
+                Some(parsed.name),
+                if detail.is_empty() {
+                    "Git clone failed.".to_string()
+                } else {
+                    detail
+                },
+            )
+        }
+        Err(error) => failed(Some(parsed.name), error),
+    }
 }
 
 #[cfg(test)]
@@ -831,6 +902,83 @@ mod tests {
         assert_eq!(diverged.state, "failed", "{}", diverged.message);
         assert!(diverged.message.contains("history"));
         assert_eq!(head_oid(&local_path), local_head_before);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reads_clone_progress_lines() {
+        let receiving =
+            parse_clone_stage("Receiving objects:  50% (500/1000), 1.20 MiB | 2.00 MiB/s").unwrap();
+        assert_eq!(receiving.phase, "Receiving objects");
+        assert!((receiving.fraction - 0.425).abs() < 1e-6);
+        let counting = parse_clone_stage("remote: Counting objects: 100% (10/10), done.").unwrap();
+        assert!((counting.fraction - 0.05).abs() < 1e-6);
+        let done = parse_clone_stage("Updating files: 100% (3/3), done.").unwrap();
+        assert!((done.fraction - 1.0).abs() < 1e-6);
+        assert!(parse_clone_stage("Cloning into 'codex'...").is_none());
+        assert!(parse_clone_stage("fatal: repository not found").is_none());
+    }
+
+    #[test]
+    fn clone_leaves_existing_folders_and_reports_bad_sources() {
+        let directory = test_directory("clone-existing");
+        fs::create_dir_all(directory.join("codex")).unwrap();
+        let root = directory.to_str().unwrap();
+        let skipped = clone_repository(root, "openai/codex", |_| {});
+        assert_eq!(skipped.state, "skipped");
+        assert_eq!(skipped.name.as_deref(), Some("codex"));
+        let invalid = clone_repository(root, "not a url", |_| {});
+        assert_eq!(invalid.state, "failed");
+        let missing = clone_repository(
+            directory.join("missing").to_str().unwrap(),
+            "openai/codex",
+            |_| {},
+        );
+        assert_eq!(missing.state, "failed");
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn streams_git_progress_and_keeps_errors() {
+        let directory = test_directory("clone-stream");
+        let remote_path = directory.join("remote.git");
+        let seed_path = directory.join("seed");
+        Repository::init_bare(&remote_path).unwrap();
+        Repository::clone(remote_path.to_str().unwrap(), &seed_path).unwrap();
+        commit_file(&seed_path, "one\n", "One");
+        push_head(&seed_path);
+
+        let args = |destination: &Path| -> Vec<OsString> {
+            vec![
+                OsString::from("clone"),
+                OsString::from("--progress"),
+                OsString::from("--no-local"),
+                OsString::from("--"),
+                remote_path.as_os_str().to_os_string(),
+                destination.as_os_str().to_os_string(),
+            ]
+        };
+        let mut stages = Vec::new();
+        let output = run_git_streaming(&args(&directory.join("copy")), CLONE_TIMEOUT, |line| {
+            if let Some(stage) = parse_clone_stage(line) {
+                stages.push(stage);
+            }
+        })
+        .unwrap();
+        assert!(output.success, "{}", output.stderr);
+        assert!(directory.join("copy").join("README.md").exists());
+        assert!(!stages.is_empty());
+        assert!(
+            stages
+                .iter()
+                .all(|stage| (0.0..=1.0).contains(&stage.fraction))
+        );
+        assert!(!output.stderr.contains('%'));
+
+        let failure =
+            run_git_streaming(&args(&directory.join("copy")), CLONE_TIMEOUT, |_| {}).unwrap();
+        assert!(!failure.success);
+        assert!(output_detail(&failure).contains("already exists"));
         let _ = fs::remove_dir_all(&directory);
     }
 }

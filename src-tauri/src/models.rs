@@ -469,9 +469,9 @@ impl GitSyncReport {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloneProgress {
-    pub done: usize,
-    pub total: usize,
-    pub current: String,
+    pub id: String,
+    pub phase: String,
+    pub fraction: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -482,15 +482,6 @@ pub struct CloneRepoResult {
     pub path: Option<String>,
     pub state: String,
     pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct CloneReport {
-    pub results: Vec<CloneRepoResult>,
-    pub cloned: usize,
-    pub skipped: usize,
-    pub failed: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

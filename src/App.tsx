@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { api, chooseDirectory, localFileUrl, onEvent, openExternal } from "./api";
 import { nowSeconds, weekStart } from "./activity";
-import { CloneDialog } from "./components/CloneDialog";
+import { CloneField, type CloneFieldHandle } from "./components/CloneField";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { FilePreview } from "./components/FilePreview";
 import { Overview } from "./components/Overview";
@@ -67,6 +67,7 @@ import type {
   RepoSummary,
   SortKey,
 } from "./types";
+import { useCloneQueue } from "./useCloneQueue";
 import { useLibrary } from "./useLibrary";
 
 const GROUPINGS = Object.keys(GROUPING_LABELS) as Grouping[];
@@ -180,7 +181,7 @@ function App() {
 
   const [apps, setApps] = useState<InstalledApps | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [clone, setClone] = useState<{ sources: string[] } | null>(null);
+  const cloneField = useRef<CloneFieldHandle>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{ repo: RepoSummary; x: number; y: number } | null>(null);
@@ -465,6 +466,25 @@ function App() {
     },
     [activeRoots, setLibraryRoots],
   );
+
+  const cloneRoot =
+    settings?.lastRoot && activeRoots.includes(settings.lastRoot) ? settings.lastRoot : (activeRoots[0] ?? null);
+  const cloneQueue = useCloneQueue(async (job) => {
+    if (job.state !== "cloned" || !job.path) return;
+    const path = job.path;
+    const covering = activeRoots.find((active) => isWithinRoot(job.root, active));
+    if (covering) await scan([covering]);
+    else await setLibraryRoots([...activeRoots, job.root]);
+    notify(`Cloned ${job.name}.`, "info", { label: "Show", run: () => selectRepo(path) });
+  });
+  const showClone = (path: string) => {
+    if (byId.has(path)) selectRepo(path);
+    else notify(`${baseName(path)} is not in the library yet.`);
+  };
+  const cloneStar = (fullName: string) => {
+    if (cloneRoot) cloneQueue.enqueue(cloneRoot, [fullName]);
+    else cloneField.current?.focus(fullName);
+  };
 
   const copy = useCallback(
     (text: string, label: string) => {
@@ -846,7 +866,7 @@ function App() {
     [selectedId, selectedStar, view, visibleStars],
   );
 
-  const modalOpen = settingsOpen || Boolean(clone) || paletteOpen || Boolean(previewPath) || reportOpen;
+  const modalOpen = settingsOpen || paletteOpen || Boolean(previewPath) || reportOpen;
   const keyState = useRef({ modalOpen, selected, view, moveSelection, actions, addRoot, inList, query, starQuery });
   keyState.current = { modalOpen, selected, view, moveSelection, actions, addRoot, inList, query, starQuery };
 
@@ -949,7 +969,7 @@ function App() {
       })),
       { id: "view-stars", section: "Go to", label: "GitHub Stars", icon: Star, run: () => setView("stars") },
       { id: "add-root", section: "Library", label: "Add folder…", icon: FolderPlus, shortcut: "⌘O", run: () => void addRoot() },
-      { id: "clone", section: "Library", label: "Clone repositories…", icon: Download, run: () => setClone({ sources: [] }) },
+      { id: "clone", section: "Library", label: "Clone repositories…", icon: Download, run: () => window.setTimeout(() => cloneField.current?.focus(), 0) },
       { id: "rescan", section: "Library", label: "Rescan all folders", icon: RefreshCw, shortcut: "⌘R", run: () => void rescan() },
       { id: "fetch-all", section: "Library", label: "Fetch all remotes", icon: RefreshCw, keywords: "git sync", run: fetchAll, disabled: Boolean(gitTask) },
       { id: "pull-all", section: "Library", label: "Pull all (fast-forward only)", icon: ArrowDownToLine, keywords: "git sync update", run: pullAll, disabled: Boolean(gitTask) },
@@ -1151,7 +1171,7 @@ function App() {
           loading={starReadmeLoading}
           localCopy={currentStar ? (localByFullName.get(currentStar.fullName.toLowerCase()) ?? null) : null}
           onOpenUrl={openUrl}
-          onClone={(star) => setClone({ sources: [star.fullName] })}
+          onClone={(star) => cloneStar(star.fullName)}
           onShowLocal={(repo) => selectRepo(repo.id)}
           onRefresh={() => void refreshStar()}
         />
@@ -1230,7 +1250,18 @@ function App() {
         onForgetRoot={(root) => void library.forgetRoot(root)}
         onRevealRoot={(root) => actions.reveal(root)}
         onAddRoot={() => void addRoot()}
-        onClone={() => setClone({ sources: [] })}
+        cloneField={
+          <CloneField
+            ref={cloneField}
+            roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
+            defaultRoot={cloneRoot}
+            jobs={cloneQueue.jobs}
+            onClone={cloneQueue.enqueue}
+            onDismiss={cloneQueue.dismiss}
+            onShow={showClone}
+            onNotify={notify}
+          />
+        }
         languages={languages}
         tags={tags}
         facets={facets}
@@ -1279,26 +1310,6 @@ function App() {
           onCacheCleared={() => {
             setStars(null);
             setStarsError(null);
-          }}
-        />
-      )}
-      {clone && (
-        <CloneDialog
-          roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
-          defaultRoot={settings?.lastRoot && activeRoots.includes(settings.lastRoot) ? settings.lastRoot : (activeRoots[0] ?? null)}
-          initialSources={clone.sources}
-          onClose={() => setClone(null)}
-          onNotify={notify}
-          onCloned={async (root, paths) => {
-            const covering = activeRoots.find((active) => isWithinRoot(root, active));
-            if (covering) await scan([covering]);
-            else await setLibraryRoots([...activeRoots, root]);
-            if (paths[0]) {
-              setSelectedId(paths[0]);
-              setViewState("all");
-              setQuery("");
-              setFacets(EMPTY_FACETS);
-            }
           }}
         />
       )}

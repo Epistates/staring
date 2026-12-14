@@ -3,17 +3,17 @@ use crate::git_sync;
 use crate::github;
 use crate::launch;
 use crate::models::{
-    CloneProgress, CloneReport, FileContent, FileEntry, GitHubRepo, GitHubSyncProgress,
+    CloneProgress, CloneRepoResult, FileContent, FileEntry, GitHubRepo, GitHubSyncProgress,
     GitHubSyncReport, GitHubUser, GitSyncProgress, GitSyncReport, GitSyncResult, InstalledApps,
     ReadmeMatch, RepoDetails, RepoLocation, RepoSummary, ScanProgress, Settings, SettingsPatch,
 };
+use crate::process::background_command;
 use crate::scanner::{self, ScanContext};
 use crate::store::{Store, now_secs};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use crate::process::background_command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -548,27 +548,33 @@ pub async fn fetch_repositories(
     .map_err(|error| format!("Git fetch failed: {error}"))?
 }
 
+/// Clones one repository into `root`. Clones queue behind any running Git
+/// operation instead of failing, so several can be requested back to back.
+/// Progress arrives as `clone-progress` events tagged with `id`.
 #[tauri::command]
-pub async fn clone_repositories(
+pub async fn clone_repository(
     app: AppHandle,
+    id: String,
     root: String,
-    sources: Vec<String>,
-) -> Result<CloneReport, String> {
+    source: String,
+) -> Result<CloneRepoResult, String> {
     let operation = app.state::<AppState>().git_operation.clone();
     let progress_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = git_operation_guard(&operation)?;
-        git_sync::clone_repositories(&root, &sources, |done, total, current| {
+        let _guard = operation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        git_sync::clone_repository(&root, &source, |stage| {
             let _ = progress_app.emit(
                 "clone-progress",
                 CloneProgress {
-                    done,
-                    total,
-                    current,
+                    id: id.clone(),
+                    phase: stage.phase,
+                    fraction: stage.fraction,
                 },
             );
         })
     })
     .await
-    .map_err(|error| format!("Clone failed: {error}"))?
+    .map_err(|error| format!("Clone failed: {error}"))
 }

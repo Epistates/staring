@@ -267,13 +267,6 @@ export interface CloneRepoResult {
   message: string;
 }
 
-export interface CloneReport {
-  results: CloneRepoResult[];
-  cloned: number;
-  skipped: number;
-  failed: number;
-}
-
 export interface AppChoice {
   id: string;
   label: string;

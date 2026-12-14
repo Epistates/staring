@@ -3626,19 +3626,6 @@ button.group-header:hover {
   font-size: 12.5px;
 }
 
-.clone-input {
-  width: 100%;
-  min-height: 120px;
-}
-
-.inline-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-
 .report-filters {
   display: flex;
   flex-wrap: wrap;
@@ -3950,6 +3937,210 @@ button.result-name:hover {
   place-items: center;
   background: var(--bg);
   color: var(--text-3);
+}
+
+/* -------------------------------------------------------------- clone field */
+
+.clone-field {
+  flex: none;
+  padding: 2px 10px 4px;
+}
+
+.clone-box {
+  position: relative;
+  display: flex;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.clone-box:hover {
+  background: var(--hover);
+}
+
+.clone-icon {
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  color: var(--text-3);
+  opacity: 0.6;
+  pointer-events: none;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.clone-box textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  max-height: 40vh;
+  padding: 5px 9px 5px 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  resize: none;
+  overflow: hidden;
+  font: 12.5px/1.55 var(--font-ui);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.clone-box textarea::placeholder {
+  color: var(--text-3);
+  opacity: 0.75;
+}
+
+.clone-box textarea:focus {
+  box-shadow: none;
+}
+
+.clone-field.expanded .clone-box {
+  background: var(--input-bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.clone-field.expanded .clone-icon {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.clone-field.expanded textarea {
+  min-height: 64px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  color: var(--text);
+  cursor: text;
+}
+
+.clone-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 2px 0;
+  font-size: 11px;
+  color: var(--text-3);
+  animation: fade 0.15s ease-out;
+}
+
+.clone-destination {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.clone-destination:hover {
+  background: var(--accent-soft);
+}
+
+.clone-jobs {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clone-job {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0 3px;
+  animation: rise 0.18s ease-out;
+}
+
+.clone-job-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.clone-job-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  padding: 0 4px 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  text-align: left;
+}
+
+button.clone-job-main:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.clone-job-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  flex: none;
+  color: var(--text-3);
+}
+
+.clone-job.state-cloned .clone-job-icon {
+  color: var(--accent);
+}
+
+.clone-job.state-failed .clone-job-icon,
+.clone-job.state-failed .clone-job-status {
+  color: var(--danger);
+}
+
+.clone-job-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clone-job-status {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.clone-job-dismiss.icon-button {
+  width: 20px;
+  height: 20px;
+  color: var(--text-3);
+  opacity: 0;
+}
+
+.clone-job:hover .clone-job-dismiss,
+.clone-job-dismiss:focus-visible {
+  opacity: 1;
+}
+
+.clone-job .progress {
+  margin: 0 4px 0 28px;
+}
+
+.clone-job-message {
+  margin: 0 4px 2px 28px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--danger);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* ------------------------------------------------------------------ motion */

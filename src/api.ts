@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
-  CloneReport,
+  CloneRepoResult,
   FileContent,
   FileEntry,
   GitHubRepo,
@@ -90,6 +90,6 @@ export const api = {
   pullRepositories: (paths: string[], automatic: boolean) =>
     call<GitSyncReport>("pull_repositories", { paths, automatic }),
   fetchRepositories: (paths: string[]) => call<GitSyncReport>("fetch_repositories", { paths }),
-  cloneRepositories: (root: string, sources: string[]) =>
-    call<CloneReport>("clone_repositories", { root, sources }),
+  cloneRepository: (id: string, root: string, source: string) =>
+    call<CloneRepoResult>("clone_repository", { id, root, source }),
 };
