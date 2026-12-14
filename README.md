@@ -172,3 +172,7 @@ Fetch, pull and clone use the installed `git` (Git for Windows on Windows) and y
 agent, credential helper (such as Git Credential Manager) or `gh` setup. Staring never puts
 credentials in URLs and disables terminal prompts, so configure credentials before working with
 private repositories.
+
+## License
+
+[MIT](LICENSE). Release notes are in [CHANGELOG.md](CHANGELOG.md).
