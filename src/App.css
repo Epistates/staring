@@ -3943,18 +3943,29 @@ button.result-name:hover {
 
 .clone-field {
   flex: none;
+  position: relative;
   padding: 2px 10px 4px;
+}
+
+.clone-panel {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  transition:
+    width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 0.2s,
+    border-color 0.2s,
+    box-shadow 0.28s,
+    padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .clone-box {
   position: relative;
   display: flex;
   border-radius: 7px;
-  border: 1px solid transparent;
-  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: background 0.15s;
 }
 
-.clone-box:hover {
+.clone-field:not(.expanded) .clone-box:hover {
   background: var(--hover);
 }
 
@@ -3965,14 +3976,14 @@ button.result-name:hover {
   color: var(--text-3);
   opacity: 0.6;
   pointer-events: none;
-  transition: opacity 0.15s, color 0.15s;
+  transition: opacity 0.2s, color 0.2s, transform 0.28s;
 }
 
 .clone-box textarea {
   flex: 1;
   width: 100%;
   min-height: 0;
-  max-height: 40vh;
+  max-height: 50vh;
   padding: 5px 9px 5px 28px;
   border: none;
   border-radius: 7px;
@@ -3985,6 +3996,7 @@ button.result-name:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: pointer;
+  transition: min-height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), font-size 0.2s;
 }
 
 .clone-box textarea::placeholder {
@@ -3996,10 +4008,11 @@ button.result-name:hover {
   box-shadow: none;
 }
 
-.clone-field.expanded .clone-box {
-  background: var(--input-bg);
+.clone-field.expanded .clone-panel {
+  background: var(--surface);
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-lg);
+  padding: 4px 4px 8px;
 }
 
 .clone-field.expanded .clone-icon {
@@ -4008,9 +4021,10 @@ button.result-name:hover {
 }
 
 .clone-field.expanded textarea {
-  min-height: 64px;
+  min-height: 132px;
   overflow-y: auto;
   font-family: var(--font-mono);
+  font-size: 13px;
   color: var(--text);
   cursor: text;
 }
@@ -4020,10 +4034,10 @@ button.result-name:hover {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5px 2px 0;
+  padding: 6px 6px 0 9px;
   font-size: 11px;
   color: var(--text-3);
-  animation: fade 0.15s ease-out;
+  animation: fade 0.25s ease-out;
 }
 
 .clone-destination {
@@ -4040,6 +4054,67 @@ button.result-name:hover {
 
 .clone-destination:hover {
   background: var(--accent-soft);
+}
+
+/* In the sidebar the field keeps its one-line slot and the panel floats out
+   over the workspace, growing from the line into a wide box. */
+.clone-field.compact {
+  min-height: 38px;
+}
+
+.clone-field.compact .clone-panel {
+  position: absolute;
+  top: 2px;
+  left: 10px;
+  width: calc(var(--sidebar-width) - 20px);
+}
+
+.clone-field.compact.expanded {
+  z-index: 40;
+}
+
+.clone-field.compact.expanded .clone-panel {
+  width: min(600px, calc(100vw - 32px));
+}
+
+.clone-field.compact .clone-jobs {
+  /* Below the slot the floating panel rests in. */
+  margin-top: 34px;
+}
+
+/* On the overview the field sits in the page and opens where it is. */
+.clone-field.wide {
+  padding: 0;
+  margin-top: 18px;
+  animation: rise 0.45s ease-out both;
+}
+
+.clone-field.wide .clone-panel {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.clone-field.wide:not(.expanded) .clone-panel:hover {
+  border-color: var(--border-strong);
+}
+
+.clone-field.wide .clone-icon {
+  left: 13px;
+  top: 12px;
+  transform: scale(1.15);
+}
+
+.clone-field.wide textarea {
+  padding: 9px 12px 9px 36px;
+  font-size: 13.5px;
+}
+
+.clone-field.wide.expanded textarea {
+  min-height: 150px;
+}
+
+.clone-field.wide .clone-hint {
+  font-size: 11.5px;
 }
 
 .clone-jobs {

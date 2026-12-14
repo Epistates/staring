@@ -29,18 +29,22 @@ const STATE_LABEL: Record<CloneJob["state"], string> = {
  */
 export function CloneField({
   ref,
+  variant = "compact",
   roots,
   defaultRoot,
-  jobs,
+  jobs = [],
   onClone,
   onDismiss,
   onShow,
   onNotify,
 }: {
   ref?: Ref<CloneFieldHandle>;
+  /** `compact` sits in the sidebar and opens into a wide floating panel; `wide` opens in place. */
+  variant?: "compact" | "wide";
   roots: string[];
   defaultRoot: string | null;
-  jobs: CloneJob[];
+  /** Clones to list under the field; leave out where another field already lists them. */
+  jobs?: CloneJob[];
   onClone: (root: string, sources: string[]) => void;
   onDismiss: (id: string) => void;
   onShow: (path: string) => void;
@@ -120,7 +124,8 @@ export function CloneField({
   ];
 
   return (
-    <div className={cx("clone-field", expanded && "expanded")}>
+    <div className={cx("clone-field", variant, expanded && "expanded")}>
+      <div className="clone-panel">
       <div className="clone-box">
         <Download size={13} strokeWidth={1.75} className="clone-icon" aria-hidden />
         <textarea
@@ -131,7 +136,13 @@ export function CloneField({
           autoCapitalize="off"
           autoCorrect="off"
           aria-label="Repositories to clone, one per line"
-          placeholder={expanded ? "owner/repository or a Git URL" : "Clone a repository…"}
+          placeholder={
+            expanded
+              ? "owner/repository, a GitHub link or any Git URL — one per line"
+              : variant === "wide"
+                ? "Clone repositories…"
+                : "Clone a repository…"
+          }
           onChange={(event) => setText(event.currentTarget.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -168,6 +179,7 @@ export function CloneField({
           </button>
         </div>
       )}
+      </div>
       {menu && <Menu x={menu.x} y={menu.y} entries={menuEntries} onClose={() => setMenu(null)} />}
 
       {jobs.length > 0 && (

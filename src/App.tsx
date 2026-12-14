@@ -1170,6 +1170,17 @@ function App() {
         onRescan={() => void rescan()}
         onFetchAll={fetchAll}
         fetching={gitTask?.operation === "fetch"}
+        cloneField={
+          <CloneField
+            variant="wide"
+            roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
+            defaultRoot={cloneRoot}
+            onClone={cloneQueue.enqueue}
+            onDismiss={cloneQueue.dismiss}
+            onShow={showClone}
+            onNotify={notify}
+          />
+        }
       />
     );
   } else if (view === "stars") {
