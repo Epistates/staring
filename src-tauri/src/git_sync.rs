@@ -45,6 +45,43 @@ fn git_binary() -> &'static str {
     })
 }
 
+/// A `git` command with a `PATH` that also finds what Git itself runs:
+/// `git-lfs` filters, credential helpers such as `gh`, and SSH wrappers. An
+/// app opened from the Dock inherits only the system folders, so Git found
+/// in Homebrew would otherwise fail on any repository that uses LFS.
+fn git_command() -> std::process::Command {
+    let mut command = background_command(git_binary());
+    if let Some(path) = git_path() {
+        command.env("PATH", path);
+    }
+    command
+}
+
+fn git_path() -> Option<&'static OsString> {
+    static PATH: OnceLock<Option<OsString>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        let mut extra: Vec<PathBuf> = Path::new(git_binary())
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect();
+        if cfg!(unix) {
+            extra.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        }
+        for folder in extra {
+            if folder.is_dir() && !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        std::env::join_paths(folders).ok()
+    })
+    .as_ref()
+}
+
 struct GitOutput {
     success: bool,
     stdout: String,
@@ -71,7 +108,7 @@ fn run_git(args: &[OsString], timeout: Duration) -> Result<GitOutput, String> {
         .map_err(|error| format!("Could not prepare Git output: {error}"))?;
     let stderr_file = fs::File::create(&stderr_path)
         .map_err(|error| format!("Could not prepare Git output: {error}"))?;
-    let child = background_command(git_binary())
+    let child = git_command()
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
@@ -142,7 +179,7 @@ where
     use std::io::Read;
     use std::sync::mpsc;
 
-    let mut child = background_command(git_binary())
+    let mut child = git_command()
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
@@ -903,6 +940,18 @@ mod tests {
         assert!(diverged.message.contains("history"));
         assert_eq!(head_oid(&local_path), local_head_before);
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn git_path_includes_the_folder_git_was_found_in() {
+        let path = git_path().expect("a PATH for Git");
+        let folders: Vec<PathBuf> = std::env::split_paths(path).collect();
+        if let Some(parent) = Path::new(git_binary())
+            .parent()
+            .filter(|parent| parent.is_dir())
+        {
+            assert!(folders.iter().any(|folder| folder == parent));
+        }
     }
 
     #[test]
