@@ -43,3 +43,5 @@ folder full of git repositories.
   limited to scanned folders.
 - Continuous integration that type checks, lints and tests on macOS, Windows and Linux, and builds
   the installers.
+
+[0.1.0]: https://github.com/epistates/staring/releases/tag/v0.1.0
