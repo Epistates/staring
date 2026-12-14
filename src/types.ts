@@ -31,6 +31,8 @@ export interface GitRepoStatus {
   /** Untracked files and folders. */
   untracked: number;
   stashes: number;
+  /** When the repository last fetched from its remote; ahead and behind are only as fresh as this. */
+  lastFetchedAt?: number | null;
 }
 
 export interface GitHubRepo {
@@ -179,6 +181,7 @@ export interface Settings {
   sort: string;
   keepSynced: boolean;
   syncIntervalHours: number;
+  keepFetched: boolean;
   lastAutoSyncAt: number | null;
   lastGitSyncAt: number | null;
   editor: string | null;
@@ -194,6 +197,7 @@ export type SettingsPatch = Partial<
     | "sort"
     | "keepSynced"
     | "syncIntervalHours"
+    | "keepFetched"
     | "editor"
     | "terminal"
     | "density"

@@ -16,6 +16,7 @@ import {
   viewCounts,
   visibleOrder,
 } from "../src/library";
+import { nextToFetch } from "../src/maintenance";
 import type { GitRepoStatus, RepoSummary } from "../src/types";
 
 const DAY = 24 * 60 * 60;
@@ -209,5 +210,29 @@ describe("remote links", () => {
     expect(githubFullName(gitlab)).toBeNull();
     expect(remoteWebUrl(gitlab)).toBe("https://gitlab.com/team/lab");
     expect(remoteWebUrl(repo("none", { remote: null }))).toBeNull();
+  });
+});
+
+describe("background fetching", () => {
+  const HOUR = 3600;
+  test("picks the stalest repository with a remote, never-fetched first", () => {
+    const repos = [
+      repo("recent", { gitStatus: status({ lastFetchedAt: NOW - HOUR }) }),
+      repo("old", { gitStatus: status({ lastFetchedAt: NOW - 3 * DAY }) }),
+      repo("older", { gitStatus: status({ lastFetchedAt: NOW - 5 * DAY }) }),
+      repo("local", { remote: null, gitStatus: status({ lastFetchedAt: null }) }),
+    ];
+    expect(nextToFetch(repos, NOW, new Map())?.name).toBe("older");
+    expect(nextToFetch([...repos, repo("never")], NOW, new Map())?.name).toBe("never");
+  });
+
+  test("skips repositories tried recently and stops when everything is fresh", () => {
+    const repos = [
+      repo("a", { gitStatus: status({ lastFetchedAt: NOW - 2 * DAY }) }),
+      repo("b", { gitStatus: status({ lastFetchedAt: NOW - DAY }) }),
+    ];
+    expect(nextToFetch(repos, NOW, new Map([["/work/a", NOW - 60]]))?.name).toBe("b");
+    const fresh = [repo("c", { gitStatus: status({ lastFetchedAt: NOW - HOUR }) })];
+    expect(nextToFetch(fresh, NOW, new Map())).toBeNull();
   });
 });

@@ -127,6 +127,7 @@ export function SettingsDialog({
   const [cleared, setCleared] = useState(false);
   const [keepSynced, setKeepSynced] = useState(settings.keepSynced);
   const [syncIntervalHours, setSyncIntervalHours] = useState(settings.syncIntervalHours);
+  const [keepFetched, setKeepFetched] = useState(settings.keepFetched);
   const [editor, setEditor] = useState(settings.editor ?? "");
   const [terminal, setTerminal] = useState(settings.terminal ?? "");
   const [density, setDensity] = useState<Density>(settings.density === "compact" ? "compact" : "comfortable");
@@ -148,6 +149,7 @@ export function SettingsDialog({
       const patch: SettingsPatch = {
         keepSynced,
         syncIntervalHours,
+        keepFetched,
         editor: editor.trim() || null,
         terminal: terminal.trim() || null,
         density,
@@ -335,6 +337,15 @@ export function SettingsDialog({
 
       <section className="settings-section">
         <h3>Sync</h3>
+        <Field
+          label="Keep fetched"
+          help="While Staring is open, quietly fetch one repository at a time, about one a minute, starting with the one fetched longest ago. Nothing in your working copies changes; it only keeps “to pull” counts current. Git fetches don’t count against GitHub’s API rate limit."
+        >
+          <label className="switch-row">
+            <input type="checkbox" checked={keepFetched} onChange={(event) => setKeepFetched(event.currentTarget.checked)} />
+            <span>Fetch in the background</span>
+          </label>
+        </Field>
         <Field
           label="Keep synced"
           help="While Staring is open, fast-forward clean branches from their upstream. Repositories with uncommitted work, conflicts, a detached HEAD, diverged history or no upstream are skipped. Staring never resets, rebases, merges or pushes."

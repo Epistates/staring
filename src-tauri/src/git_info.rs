@@ -40,6 +40,7 @@ pub struct GitInspection {
     pub changes: u32,
     pub untracked: u32,
     pub stashes: u32,
+    pub last_fetched_at: Option<i64>,
 }
 
 fn status_options() -> StatusOptions {
@@ -142,6 +143,7 @@ impl GitInspection {
                 inspection.behind = behind as u32;
             }
         }
+        inspection.last_fetched_at = last_fetched_at(repository, inspection.upstream.as_deref());
 
         inspection
     }
@@ -164,8 +166,26 @@ impl GitInspection {
             changes: self.changes,
             untracked: self.untracked,
             stashes: self.stashes,
+            last_fetched_at: self.last_fetched_at,
         }
     }
+}
+
+/// When the repository last heard from its remote: Git rewrites `FETCH_HEAD`
+/// on every fetch and pull, and a fresh clone has only the reflog of the
+/// branch it tracks. Both live in the shared directory of linked worktrees.
+fn last_fetched_at(repository: &Repository, upstream: Option<&str>) -> Option<i64> {
+    let common = repository.commondir();
+    let mut candidates = vec![common.join("FETCH_HEAD")];
+    if let Some(upstream) = upstream {
+        candidates.push(common.join("logs/refs/remotes").join(upstream));
+    }
+    candidates
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok()?.modified().ok())
+        .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .max()
 }
 
 /// The branch name of a repository whose HEAD points at a branch with no commits yet.

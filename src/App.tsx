@@ -67,6 +67,7 @@ import type {
   RepoSummary,
   SortKey,
 } from "./types";
+import { FETCH_TICK_MS, nextToFetch } from "./maintenance";
 import { useCloneQueue } from "./useCloneQueue";
 import { useLibrary } from "./useLibrary";
 
@@ -615,6 +616,34 @@ function App() {
       window.clearInterval(timer);
     };
   }, [settings?.keepSynced]);
+
+  // Keep fetched: one quiet fetch a minute, stalest repository first, so
+  // "to pull" counts stay current without touching any working copy.
+  const fetchAttempts = useRef(new Map<string, number>());
+  const backgroundFetch = useRef<() => void>(() => undefined);
+  backgroundFetch.current = () => {
+    if (!settings?.keepFetched || gitBusy.current || libraryState.current.scanning) return;
+    if (document.hidden || !navigator.onLine) return;
+    if (cloneQueue.jobs.some((job) => job.state === "queued" || job.state === "cloning")) return;
+    const repo = nextToFetch(libraryRepos, nowSeconds(), fetchAttempts.current);
+    if (!repo) return;
+    fetchAttempts.current.set(repo.path, nowSeconds());
+    gitBusy.current = true;
+    api
+      .fetchRepositories([repo.path])
+      .then((report) => applyGitResults(report.results))
+      // A failed background fetch is retried after the stale interval; the
+      // repository's own Fetch button reports errors when asked.
+      .catch(() => undefined)
+      .finally(() => {
+        gitBusy.current = false;
+      });
+  };
+  useEffect(() => {
+    if (!settings?.keepFetched) return;
+    const timer = window.setInterval(() => backgroundFetch.current(), FETCH_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [settings?.keepFetched]);
 
   // GitHub details (descriptions, stars) for repositories hosted there.
   const githubBusy = useRef(false);
@@ -1226,6 +1255,7 @@ function App() {
           setTab={setDetailTabState}
           actions={actions}
           pulling={gitTask?.operation === "pull"}
+          fetching={gitTask?.operation === "fetch"}
           editorName={editorName}
           tagSuggestions={tagSuggestions}
           localFileUrl={localFileUrl}

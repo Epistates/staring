@@ -189,9 +189,20 @@ function StatusStrip({ repo }: { repo: RepoDetails }) {
   }
   if (repo.remote && !status.dirty && !status.conflicted && status.ahead === 0 && status.behind === 0 && status.hasUpstream && status.stashes === 0) {
     items.push(
-      <Badge key="clean" tone="accent">
+      <Badge
+        key="clean"
+        tone="accent"
+        title={`Matches ${status.upstream ?? "its upstream"} as of the last fetch. Fetch to check for newer commits.`}
+      >
         In sync
       </Badge>,
+    );
+  }
+  if (repo.remote) {
+    items.push(
+      <span key="fetched" className="strip-item strip-faint" title="Ahead and behind counts are only as current as the last fetch">
+        {status.lastFetchedAt ? `fetched ${timeAgo(status.lastFetchedAt)}` : "never fetched"}
+      </span>,
     );
   }
   return <div className="status-strip">{items}</div>;
@@ -619,6 +630,7 @@ export function RepoDetail({
   setTab,
   actions,
   pulling,
+  fetching,
   editorName,
   tagSuggestions,
   localFileUrl,
@@ -632,6 +644,7 @@ export function RepoDetail({
   setTab: (tab: DetailTab) => void;
   actions: RepoActions;
   pulling: boolean;
+  fetching: boolean;
   editorName: string;
   tagSuggestions: string[];
   localFileUrl: (path: string) => string;
@@ -682,6 +695,30 @@ export function RepoDetail({
             <IconButton icon={SquareTerminal} label={withShortcut("Open in terminal", "⌘T")} onClick={() => actions.openTerminal(summary.path)} />
             <IconButton icon={FolderOpen} label={withShortcut(revealLabel(), "⇧⌘R")} onClick={() => actions.reveal(summary.path)} />
             {web && <IconButton icon={web.includes("github.com") ? Github : Globe} label="Open remote in browser" onClick={() => actions.openUrl(web)} />}
+            {summary.remote && summary.gitStatus.behind > 0 && summary.gitStatus.hasUpstream && (
+              <Button
+                icon={ArrowDownToLine}
+                busy={pulling}
+                disabled={pulling || fetching}
+                onClick={() => actions.pull(summary)}
+                title="Fast-forward from upstream. Uncommitted work and diverged history are left alone."
+              >
+                Pull {formatCount(summary.gitStatus.behind)}
+              </Button>
+            )}
+            {summary.remote && (
+              <IconButton
+                icon={RefreshCw}
+                className={cx(fetching && "busy")}
+                disabled={pulling || fetching}
+                label={
+                  summary.gitStatus.lastFetchedAt
+                    ? `Fetch from remote (last fetched ${timeAgo(summary.gitStatus.lastFetchedAt)})`
+                    : "Fetch from remote"
+                }
+                onClick={() => actions.fetch(summary)}
+              />
+            )}
             <MenuButton
               icon={MoreHorizontal}
               title="More actions"

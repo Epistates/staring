@@ -64,6 +64,10 @@ pub struct GitRepoStatus {
     pub untracked: u32,
     #[serde(default)]
     pub stashes: u32,
+    /// When the repository last fetched from its remote, in Unix seconds.
+    /// Ahead and behind counts are only as fresh as this.
+    #[serde(default)]
+    pub last_fetched_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -276,6 +280,10 @@ pub struct Settings {
     pub keep_synced: bool,
     #[serde(default = "default_sync_interval_hours")]
     pub sync_interval_hours: u32,
+    /// Quietly fetch one repository at a time in the background, so ahead
+    /// and behind counts stay current without pulling anything.
+    #[serde(default)]
+    pub keep_fetched: bool,
     #[serde(default)]
     pub last_auto_sync_at: Option<i64>,
     #[serde(default)]
@@ -309,6 +317,7 @@ impl Default for Settings {
             sort: "activity".to_string(),
             keep_synced: false,
             sync_interval_hours: default_sync_interval_hours(),
+            keep_fetched: false,
             last_auto_sync_at: None,
             last_git_sync_at: None,
             editor: None,
@@ -339,6 +348,7 @@ pub struct SettingsPatch {
     pub sort: Option<String>,
     pub keep_synced: Option<bool>,
     pub sync_interval_hours: Option<u32>,
+    pub keep_fetched: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     pub editor: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -364,6 +374,9 @@ impl SettingsPatch {
         }
         if let Some(hours) = self.sync_interval_hours {
             settings.sync_interval_hours = hours.clamp(1, 24 * 30);
+        }
+        if let Some(keep_fetched) = self.keep_fetched {
+            settings.keep_fetched = keep_fetched;
         }
         if let Some(editor) = self.editor {
             settings.editor = editor.filter(|value| !value.trim().is_empty());

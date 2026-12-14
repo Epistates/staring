@@ -4158,3 +4158,7 @@ button.clone-job-main:hover {
     animation: spin 0.9s linear infinite !important;
   }
 }
+
+.icon-button.busy svg {
+  animation: spin 0.9s linear infinite;
+}
