@@ -318,7 +318,9 @@ fn pull_blocker(inspection: &GitInspection) -> Option<&'static str> {
         Some("repository has no commits.")
     } else if inspection.conflicted {
         Some("unresolved merge conflicts.")
-    } else if inspection.dirty {
+    } else if inspection.changes > 0 {
+        // Untracked files don't block a fast-forward; if an incoming file
+        // would overwrite one, Git refuses and leaves everything in place.
         Some("uncommitted local changes.")
     } else if inspection.detached {
         Some("detached HEAD.")
@@ -839,6 +841,33 @@ mod tests {
         assert_eq!(
             fs::read_to_string(directory.join("README.md")).unwrap(),
             "changed\n"
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn pull_proceeds_when_only_untracked_files_are_present() {
+        let directory = test_directory("untracked");
+        let remote_path = directory.join("remote.git");
+        let local_path = directory.join("local");
+        let other_path = directory.join("other");
+        Repository::init_bare(&remote_path).unwrap();
+        Repository::clone(remote_path.to_str().unwrap(), &local_path).unwrap();
+        commit_file(&local_path, "one\n", "One");
+        push_head(&local_path);
+        Repository::clone(remote_path.to_str().unwrap(), &other_path).unwrap();
+        commit_file(&other_path, "two\n", "Two");
+        push_head(&other_path);
+
+        fs::write(local_path.join("scratch.txt"), "mine\n").unwrap();
+        fs::create_dir_all(local_path.join(".strategy")).unwrap();
+        fs::write(local_path.join(".strategy/notes.md"), "notes\n").unwrap();
+        let result = pull_repository(&local_path);
+        assert_eq!(result.state, "updated", "{}", result.message);
+        assert_eq!(read_checkout(&local_path.join("README.md")), "two\n");
+        assert_eq!(
+            fs::read_to_string(local_path.join("scratch.txt")).unwrap(),
+            "mine\n"
         );
         let _ = fs::remove_dir_all(&directory);
     }

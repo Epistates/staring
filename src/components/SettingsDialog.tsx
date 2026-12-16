@@ -348,7 +348,7 @@ export function SettingsDialog({
         </Field>
         <Field
           label="Keep synced"
-          help="While Staring is open, fast-forward clean branches from their upstream. Repositories with uncommitted work, conflicts, a detached HEAD, diverged history or no upstream are skipped. Staring never resets, rebases, merges or pushes."
+          help="While Staring is open, fast-forward clean branches from their upstream. Repositories with uncommitted changes to tracked files (untracked files are fine), conflicts, a detached HEAD, diverged history or no upstream are skipped. Staring never resets, rebases, merges or pushes."
         >
           <label className="switch-row">
             <input type="checkbox" checked={keepSynced} onChange={(event) => setKeepSynced(event.currentTarget.checked)} />
