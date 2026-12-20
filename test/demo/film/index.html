@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Staring · A tour of Epistates</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+@font-face { font-family: Fraunces; src: url(assets/title.woff2); }
+body { margin: 0; }
+main { width: 1280px; height: 880px; position: relative; overflow: hidden; background: #073e39; color: #fffdf3; }
+header { height: 80px; display: flex; align-items: center; padding: 0 32px; font: 540 32px Fraunces; }
+header span { position: absolute; left: 32px; }
+header b { margin-left: auto; font: 500 18px monospace; color: #a6e9cf; }
+section { position: relative; height: 800px; overflow: hidden; background: #faf9f4; }
+img { position: absolute; width: 1280px; }
+#progress { position: absolute; top: 76px; width: 100%; height: 4px; background: #73e0ba; transform-origin: left; }
+svg, #ring { position: absolute; top: 0; left: 0; }
+#ring { margin: -26px; border: 3px solid #008b76; width: 46px; height: 46px; border-radius: 50%; }
+</style>
+</head>
+<body>
+<main id="tour" data-composition-id="tour" data-width="1280" data-height="880" data-start="0" data-duration="12">
+  <header>
+    <span>See a year of activity across 16 repositories</span>
+    <span>Find a project by name</span>
+    <span>Check its stack and activity</span>
+    <span>Read the latest commits</span>
+    <b>epistates / staring</b>
+  </header>
+  <div id="progress"></div>
+  <section>
+    <div id="camera">
+    <img src="assets/start.png" alt="Library overview">
+    <img src="assets/search.png" alt="Three matches for turbo">
+    <img src="assets/detail.png" alt="Turboedit overview">
+    <img src="assets/history.png" alt="Recent commits">
+    <div id="ring"></div>
+    <svg width="27" height="34" viewBox="0 0 27 34">
+      <path d="M2 2L24 19L14 20L20 30L14 33L9 22L2 29Z" fill="#073e39" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+    </svg>
+    </div>
+  </section>
+</main>
+<script>
+const tl = gsap.timeline({paused:true, defaults:{ease:"power2.inOut"}});
+const screens = gsap.utils.toArray("img");
+const labels = gsap.utils.toArray("span");
+gsap.set([...screens.slice(1), ...labels.slice(1), "#ring"], {opacity:0});
+gsap.set("svg", {x:995, y:540});
+tl.from("#progress", {scaleX:0, duration:12, ease:"none"}, 0);
+
+function select(index, time, x, y) {
+  tl.to("svg", {x, y, duration:0.78}, time-0.85)
+    .fromTo("#ring", {x, y, scale:0.25, opacity:1}, {scale:1.4, opacity:0, immediateRender:false, duration:0.46}, time)
+    .to(labels[index-1], {opacity:0, y:-10, duration:0.18}, time-0.18)
+    .fromTo(labels[index], {opacity:0, y:10}, {opacity:1, y:0, immediateRender:false, duration:0.24}, time)
+    .to(screens[index], {opacity:1, duration:0.14}, time);
+}
+tl.to("#camera", {scale:1.34, transformOrigin:"42% 0%", duration:0.8}, 2.2)
+  .to("#camera", {scale:1, duration:0.65}, 5.5);
+select(1, 2.7, 486, 30);
+select(2, 5.3, 371, 405);
+select(3, 8.2, 856, 212);
+tl.to("svg", {x:995, y:540, duration:0.85}, 10.6)
+  .to([...screens.slice(1), labels[3]], {opacity:0, duration:0.3}, 11.4)
+  .to(labels[0], {opacity:1, y:0, duration:0.3}, 11.7);
+window.__timelines = {tour:tl};
+</script>
+</body>
+</html>
