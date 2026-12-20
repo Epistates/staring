@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -98,7 +98,6 @@ export function Overview({
   onRescan,
   onFetchAll,
   fetching,
-  cloneField,
 }: {
   repos: RepoSummary[];
   roots: string[];
@@ -115,8 +114,6 @@ export function Overview({
   onRescan: () => void;
   onFetchAll: () => void;
   fetching: boolean;
-  /** The clone box shown under the heading. */
-  cloneField?: ReactNode;
 }) {
   const stats = useMemo(() => libraryStats(repos, now), [repos, now]);
   const [pulseExpanded, setPulseExpanded] = useState(false);
@@ -194,7 +191,6 @@ export function Overview({
           <h1>Your library</h1>
           <p className="overview-lede">{narrative(stats, roots.length)}</p>
         </section>
-        {cloneField}
 
         <section className="stat-row">
           <Tile label="Repositories" value={stats.total} detail={plural(stats.activeYear, "active this year", "active this year")} onClick={() => onSelectView("all")} delay={0} />

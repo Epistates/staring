@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { FolderGit2, Search } from "lucide-react";
+import { FolderGit2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { timeAgo } from "../format";
-import { highlightText } from "../highlight";
+import { highlightText, RepoName } from "../highlight";
 import { formatShortcut } from "../platform";
-import { rankItems } from "../search";
+import { rankItems, repoIdentityFields } from "../search";
 import type { RepoSummary } from "../types";
 import { LanguageDot, cx } from "./ui";
 import { languageColor } from "../format";
@@ -25,29 +24,23 @@ type Entry =
   | { kind: "repo"; key: string; repo: RepoSummary }
   | { kind: "command"; key: string; command: PaletteCommand };
 
-export function CommandPalette({
+export function useCommandPalette({
+  query,
   commands,
   repos,
   onSelectRepo,
   onClose,
 }: {
+  query: string;
   commands: PaletteCommand[];
   repos: RepoSummary[];
   onSelectRepo: (repo: RepoSummary) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    inputRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
-
   const entries = useMemo<Entry[]>(() => {
+    if (!commands.length) return [];
     const available = commands.filter((command) => !command.disabled);
     const trimmed = query.trim();
     if (!trimmed) {
@@ -60,7 +53,7 @@ export function CommandPalette({
     const rankedRepos = rankItems(repos, trimmed, (repo) => [
       { text: repo.name, weight: 4 },
       { text: repo.relativePath, weight: 2 },
-      { text: repo.remote ? `${repo.remote.owner ?? ""}/${repo.remote.repo ?? ""}` : "", weight: 1.5 },
+      ...repoIdentityFields(repo),
       { text: repo.description ?? repo.summary ?? "", weight: 0.6 },
     ]).slice(0, 8);
     const rankedCommands = rankItems(available, trimmed, (command) => [
@@ -81,10 +74,11 @@ export function CommandPalette({
     return commandFirst ? [...commandEntries, ...repoEntries] : [...repoEntries, ...commandEntries];
   }, [commands, query, repos]);
 
-  useEffect(() => setActive(0), [query]);
+  const open = commands.length > 0;
+  useEffect(() => setActive(0), [query, open]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+  }, [active, query]);
 
   function run(entry: Entry | undefined) {
     if (!entry) return;
@@ -96,7 +90,7 @@ export function CommandPalette({
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "n")) {
       event.preventDefault();
-      setActive((index) => Math.min(entries.length - 1, index + 1));
+      setActive((index) => Math.max(0, Math.min(entries.length - 1, index + 1)));
     } else if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "p")) {
       event.preventDefault();
       setActive((index) => Math.max(0, index - 1));
@@ -111,29 +105,12 @@ export function CommandPalette({
   }
 
   let previousSection = "";
-  return createPortal(
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div
-        className="palette"
-        role="dialog"
-        aria-modal
-        aria-label="Command palette"
-        onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={onKeyDown}
-      >
-        <label className="palette-input">
-          <Search size={16} strokeWidth={1.75} />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            placeholder="Jump to a repository or run a command"
-            spellCheck={false}
-            aria-label="Search repositories and commands"
-            aria-activedescendant={entries[active] ? `palette-${active}` : undefined}
-          />
-        </label>
-        <div className="palette-list" ref={listRef} role="listbox">
+  return {
+    onKeyDown,
+    activeId: entries[active] ? `palette-${active}` : undefined,
+    panel: (
+      <div className="palette" onMouseDown={(event) => event.preventDefault()}>
+        <div id="commands" className="palette-list" ref={listRef} role="listbox">
           {entries.length === 0 && <div className="palette-empty">No matches</div>}
           {entries.map((entry, index) => {
             const section = entry.kind === "repo" ? (query.trim() ? "Repositories" : "Recently active") : entry.command.section;
@@ -146,6 +123,7 @@ export function CommandPalette({
                   type="button"
                   id={`palette-${index}`}
                   data-index={index}
+                  tabIndex={-1}
                   role="option"
                   aria-selected={index === active}
                   className={cx("palette-item", index === active && "active")}
@@ -161,7 +139,7 @@ export function CommandPalette({
                           <FolderGit2 size={15} strokeWidth={1.75} />
                         )}
                       </span>
-                      <span className="palette-label">{highlightText(entry.repo.name, query)}</span>
+                      <span className="palette-label"><RepoName owner={entry.repo.remote?.owner} name={entry.repo.name} query={query} /></span>
                       <span className="palette-detail">{entry.repo.relativePath !== entry.repo.name ? entry.repo.relativePath : entry.repo.description ?? entry.repo.summary ?? ""}</span>
                       <span className="palette-meta">{timeAgo(entry.repo.lastModified)}</span>
                     </>
@@ -193,7 +171,6 @@ export function CommandPalette({
           </span>
         </footer>
       </div>
-    </div>,
-    document.body,
-  );
+    ),
+  };
 }

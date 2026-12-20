@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { alignedActivity, weekStart } from "../activity";
 import { formatCount, formatDate, formatNumber, plural, timeAgo } from "../format";
-import { highlightText } from "../highlight";
+import { highlightText, RepoName } from "../highlight";
 import { githubUrl, remoteWebUrl } from "../library";
 import { withoutLeadingTitle, type MarkdownContext } from "../markdown";
 import { dirName, displayPath, joinPath } from "../paths";
@@ -549,8 +549,7 @@ function HistoryTab({ repo, actions }: { repo: RepoDetails; actions: RepoActions
   );
 }
 
-function DependenciesTab({ repo }: { repo: RepoDetails }) {
-  const [filter, setFilter] = useState("");
+function DependenciesTab({ repo, filter, onFilter }: { repo: RepoDetails; filter: string; onFilter: () => void }) {
   const manifest = repo.manifestInfo;
   if (!manifest) {
     return <EmptyState icon={Package} compact title="No manifest" description="No package.json, Cargo.toml, pyproject.toml, go.mod or Package.swift at the root." />;
@@ -598,17 +597,10 @@ function DependenciesTab({ repo }: { repo: RepoDetails }) {
       <section className="history-section">
         <h3>
           Dependencies <span className="faint">{manifest.dependencies.length}</span>
-          {manifest.dependencies.length > 12 && (
-            <input
-              className="inline-filter"
-              value={filter}
-              placeholder="Filter"
-              onChange={(event) => setFilter(event.currentTarget.value)}
-              onKeyDown={(event) => event.stopPropagation()}
-            />
-          )}
+          <button className="dependency-search" onClick={onFilter}>Filter dependencies…</button>
         </h3>
         <div className="dependency-grid">
+          {!dependencies.length && filter && <span>No matches</span>}
           {dependencies.map((dependency) => (
             <span key={dependency} className="mono">
               {dependency}
@@ -626,6 +618,8 @@ export function RepoDetail({
   loading,
   error,
   query,
+  dependencyQuery,
+  onFilterDependencies,
   tab,
   setTab,
   actions,
@@ -640,6 +634,8 @@ export function RepoDetail({
   loading: boolean;
   error: string | null;
   query: string;
+  dependencyQuery: string;
+  onFilterDependencies: () => void;
   tab: DetailTab;
   setTab: (tab: DetailTab) => void;
   actions: RepoActions;
@@ -677,7 +673,7 @@ export function RepoDetail({
       <header className="detail-header" data-tauri-drag-region>
         <div className="detail-title-row" data-tauri-drag-region>
           <div className="detail-title" data-tauri-drag-region>
-            <h1>{highlightText(summary.name, query)}</h1>
+            <h1><RepoName owner={summary.remote?.owner} name={summary.name} query={query} /></h1>
             <button
               type="button"
               className="detail-path mono"
@@ -812,7 +808,7 @@ export function RepoDetail({
         ) : tab === "history" ? (
           <HistoryTab repo={repo} actions={actions} />
         ) : tab === "dependencies" && hasDependencies ? (
-          <DependenciesTab repo={repo} />
+          <DependenciesTab repo={repo} filter={dependencyQuery} onFilter={onFilterDependencies} />
         ) : (
           <OverviewTab
             repo={repo}

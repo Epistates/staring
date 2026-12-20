@@ -6,7 +6,6 @@ import {
   ArrowUp,
   CircleDot,
   CloudOff,
-  Command,
   Eye,
   FolderPlus,
   Folders,
@@ -156,15 +155,13 @@ export interface SidebarProps {
   onForgetRoot: (root: string) => void;
   onRevealRoot: (root: string) => void;
   onAddRoot: () => void;
-  /** The clone box, shown under the app name. */
-  cloneField: ReactNode;
+  cloneJobs: ReactNode;
   languages: CountedName[];
   tags: CountedName[];
   facets: Facets;
   onToggleFacet: (kind: keyof Facets, value: string) => void;
   starsCount: number | null;
   onOpenSettings: () => void;
-  onOpenPalette: () => void;
   status: ReactNode;
 }
 
@@ -204,7 +201,6 @@ export function Sidebar(props: SidebarProps) {
     <aside className="sidebar">
       <div className="sidebar-titlebar" data-tauri-drag-region>
         <div className="sidebar-tools">
-          <IconButton icon={Command} label={withShortcut("Command palette", "⌘K")} onClick={props.onOpenPalette} size={14} />
           <IconButton icon={Settings} label={withShortcut("Settings", "⌘,")} onClick={props.onOpenSettings} size={14} />
         </div>
       </div>
@@ -214,7 +210,7 @@ export function Sidebar(props: SidebarProps) {
         </svg>
         <span>Staring</span>
       </div>
-      {props.cloneField}
+      {props.cloneJobs}
 
       <nav className="sidebar-scroll" aria-label="Library">
         <Section title="Library">

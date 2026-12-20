@@ -49,3 +49,16 @@ export function isPending(jobs: CloneJob[], root: string, source: string): boole
     (job) => job.root === root && job.source.toLowerCase() === key && (job.state === "queued" || job.state === "cloning"),
   );
 }
+
+/** Shorthand also matches library paths, so keep it searchable until Clone is chosen. */
+export function cloneInput(text: string): "search" | "shorthand" | "clone" {
+  const sources = cloneSources(text);
+  if (sources.length > 1) return "clone";
+  const source = sources[0] ?? "";
+  if (/\s/.test(source)) return "search";
+  if (/^(?:(?:https?|ssh|git):\/\/|[^/@:]+@[^/:]+:.+|[\w.-]+\.[\w-]+\/.+\/.+)/i.test(source)) return "clone";
+  const parts = source.replace(/\.git$/, "").split("/");
+  return parts.length === 2 && parts.every((part) => /^[\w.-]+$/.test(part) && part !== "." && part !== "..")
+    ? "shorthand"
+    : "search";
+}

@@ -10,15 +10,14 @@ import {
   KeyRound,
   RefreshCw,
   Scale,
-  Search,
   Star,
 } from "lucide-react";
 import { formatCount, formatNumber, isoTimeAgo, languageColor } from "../format";
-import { highlightText } from "../highlight";
+import { highlightText, RepoName } from "../highlight";
 import { withoutLeadingTitle, type MarkdownContext } from "../markdown";
 import type { GitHubRepo, RepoSummary } from "../types";
 import { ReadmeView } from "./ReadmeView";
-import { Badge, Button, EmptyState, IconButton, Kbd, LanguageDot, MenuButton, Spinner, cx } from "./ui";
+import { Badge, Button, EmptyState, IconButton, LanguageDot, MenuButton, Spinner, cx } from "./ui";
 
 export type StarFilter = "all" | "local" | "remote";
 export type StarSort = "starred" | "stars" | "pushed" | "name";
@@ -60,8 +59,7 @@ const StarRow = memo(function StarRow({
     >
       <span className="repo-row-top">
         <span className="repo-name">
-          <span className="star-owner">{highlightText(repo.owner, query)}/</span>
-          {highlightText(repo.name, query)}
+          <RepoName owner={repo.owner} name={repo.name} query={query} />
         </span>
         <span className="status-icons">
           {local && (
@@ -105,7 +103,6 @@ export function StarList({
   hasToken,
   selected,
   query,
-  onQuery,
   onSelect,
   filter,
   onFilter,
@@ -114,7 +111,6 @@ export function StarList({
   localNames,
   onRefresh,
   onOpenSettings,
-  searchRef,
 }: {
   stars: GitHubRepo[];
   loading: boolean;
@@ -122,7 +118,6 @@ export function StarList({
   hasToken: boolean;
   selected: string | null;
   query: string;
-  onQuery: (query: string) => void;
   onSelect: (fullName: string) => void;
   filter: StarFilter;
   onFilter: (filter: StarFilter) => void;
@@ -131,7 +126,6 @@ export function StarList({
   localNames: Set<string>;
   onRefresh: () => void;
   onOpenSettings: () => void;
-  searchRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -155,19 +149,6 @@ export function StarList({
         </div>
       </header>
       <div className="list-toolbar">
-        <label className="search-field">
-          <Search size={14} strokeWidth={2} />
-          <input
-            ref={searchRef}
-            value={query}
-            onChange={(event) => onQuery(event.currentTarget.value)}
-            placeholder="Filter stars"
-            spellCheck={false}
-            aria-label="Filter stars"
-          />
-          {loading && stars.length > 0 && <Spinner size={12} />}
-          {!query && <Kbd>/</Kbd>}
-        </label>
         <MenuButton
           title="Show and sort"
           label={FILTER_LABELS[filter]}

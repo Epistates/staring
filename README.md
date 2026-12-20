@@ -31,6 +31,8 @@ facets.
 **The list.** Group by last activity, language, owner, folder, parent folder or tag; sort by most
 recent, busiest (commits in the last 12 weeks), name, stars or language. Each row shows status
 icons, a one-year commit sparkline and the README summary. Comfortable and compact densities.
+Repository names include the owner from `origin` or, if absent, the first remote. Search by
+owner, `owner/repo`, or the local folder name, even when the checkout was renamed.
 Search ranks names, paths, descriptions, topics, frameworks, tags, owners and branches, and also
 searches README text, listing README-only matches with the matching passage.
 
@@ -47,7 +49,10 @@ Open a repository in your editor or terminal, show it in the file manager (Finde
 or Files), or open its remote in the browser. Settings lists the editors and terminals installed on
 this computer and accepts any other application (macOS) or command (Windows and Linux).
 
-**Command palette.** `⌘K` jumps to any repository or runs any command.
+**Search bar.** Press `/` or `⌘F` to search the current list. Typing from Overview searches
+All repositories. In Stars, the same bar filters starred repositories. Choose *Filter dependencies*
+on the Dependencies tab to narrow that list. Press `⌘K` in any view to jump to a repository
+or run a command from the bar.
 
 **Git, safely.** Fetch updates behind/ahead counts without touching working trees. Pull is
 fast-forward only: it never resets, rebases, merges, autostashes or pushes, and skips repositories
@@ -60,10 +65,11 @@ Two optional settings keep things current while the app is open. *Keep fetched* 
 stale repository a minute, the one fetched longest ago first. *Keep synced* fast-forwards clean
 branches on a schedule. Both are off by default.
 
-**Cloning.** Type or paste one repository per line into the *Clone a repository…* field at the top
-of the sidebar (`owner/repo`, GitHub page links, HTTPS or SSH URLs); the Overview has the same
-field. `Return` clones everything in it; `Shift`+`Return` starts cloning and leaves the field open
-for the next one. Each clone goes into its own folder with a live progress bar, waits for a running
+**Cloning.** Paste a Git URL, GitHub page link, or several repositories (one per line) into
+the top bar. Check the destination and press `Return` to clone. A single `owner/repo` also
+searches the library, so click *Clone* to start it or select *Clone* before typing.
+`Shift`+`Return` clones and keeps the bar ready for another repository.
+Each clone goes into its own folder with a live progress bar, waits for a running
 fetch or pull instead of failing, and never overwrites an existing folder. Starred repositories
 you don't have yet can be cloned from the Stars view.
 

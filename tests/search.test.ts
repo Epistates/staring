@@ -7,6 +7,7 @@ import {
 } from "../src/search";
 
 interface TestRepo {
+  remote?: { owner: string | null; repo: string | null } | null;
   name: string;
   relativePath: string;
   description: string | null;
@@ -38,6 +39,14 @@ function search(repos: TestRepo[], query: string): TestRepo[] {
 }
 
 describe("rankItems", () => {
+  test("matches remote owners and both names of a renamed checkout", () => {
+    const match = repo({ name: "sandbox", remote: { owner: "Acme", repo: "widget" } });
+    const repos = [repo({ remote: null }), match];
+    for (const query of ["ACME", "acme/widget", "acme/sandbox", "acme sandbox"]) {
+      expect(search(repos, query)).toEqual([match]);
+    }
+  });
+
   test("normalizes search terms consistently", () => {
     expect(searchTerms("  React\tTypeScript  ")).toEqual(["react", "typescript"]);
   });

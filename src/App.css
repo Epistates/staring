@@ -340,6 +340,7 @@ body.resizing * {
 
 .app {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
@@ -351,7 +352,6 @@ body.resizing * {
   grid-template-columns: min(var(--list-width, 380px), max(300px, calc(100% - 480px))) 1px minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  height: 100vh;
 }
 
 .workspace.overview {
@@ -785,6 +785,7 @@ input[type="checkbox"] {
 /* ------------------------------------------------------------------ sidebar */
 
 .sidebar {
+  grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1167,45 +1168,129 @@ button.nav-section-title:hover {
   flex: none;
 }
 
-.search-field {
-  flex: 1;
+.universal-bar {
   min-width: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.bar-content {
+  position: relative;
+  max-width: 700px;
+  margin: 0 auto;
+}
+
+.search-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 0 8px 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-3);
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.28s;
+}
+
+.search-field:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.search-field:focus-within, .search-field.has-draft {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.bar-icon {
+  margin-top: 11px;
+  opacity: 0.65;
+  transition: opacity 0.2s, color 0.2s;
+}
+
+.search-field:focus-within .bar-icon, .has-draft .bar-icon {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.bar-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 6px 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--input-bg);
-  color: var(--text-3);
-  transition: border-color 0.12s, box-shadow 0.12s;
+  gap: 8px;
+  min-height: 39px;
 }
 
-@container list (max-width: 340px) {
-  .search-field .kbd {
-    display: none;
-  }
-}
-
-.search-field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.search-field input {
+/* Only clone drafts grow with their contents, up to three visible lines. */
+.bar-editor {
   flex: 1;
+  position: relative;
   min-width: 0;
+  min-height: 39px;
+  max-height: 81px;
+  overflow: hidden;
+  font: 13.5px/21px var(--font-ui);
+}
+
+.bar-editor[data-value]::after, .bar-editor textarea {
+  display: block;
+  padding: 9px 0;
+  font: inherit;
+}
+
+.bar-editor[data-value]::after, .bar-editor[data-value] textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bar-editor[data-value]::after {
+  content: attr(data-value) "\200b";
+  visibility: hidden;
+}
+
+.bar-editor textarea {
+  overflow-x: hidden;
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
-  padding: 0;
+  resize: none;
+  overflow-y: auto;
   border: 0;
   background: transparent;
   box-shadow: none !important;
-  font-size: 13px;
+  color: var(--text);
 }
 
-.search-field input::placeholder {
+.bar-editor textarea::placeholder {
   color: var(--text-3);
+  opacity: 0.8;
+}
+
+.bar-action, .dependency-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 5px;
+  color: var(--text-2);
+  background: var(--hover);
+}
+
+.bar-action:hover, .dependency-search:hover {
+  background: var(--hover-strong);
+}
+
+.bar-action.ready, .dependency-search {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.dependency-search {
+  margin-left: auto;
 }
 
 .search-clear {
@@ -1377,7 +1462,12 @@ button.group-header:hover {
   text-overflow: ellipsis;
 }
 
-.star-owner {
+.repo-owner {
+  display: inline-block;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
   color: var(--text-3);
   font-weight: 450;
 }
@@ -2307,15 +2397,6 @@ button.group-header:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.inline-filter {
-  margin-left: auto;
-  height: 24px !important;
-  width: 160px;
-  font-size: 12px !important;
-  text-transform: none;
-  letter-spacing: 0;
 }
 
 /* Files tab. */
@@ -3724,22 +3805,13 @@ button.result-name:hover {
 
 /* ------------------------------------------------------------------ palette */
 
-.palette-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 350;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 13vh 24px 24px;
-  background: var(--backdrop);
-  animation: fade 0.12s ease-out;
-}
-
 .palette {
   display: flex;
   flex-direction: column;
-  width: 620px;
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 100%;
   max-width: 100%;
   max-height: 62vh;
   overflow: hidden;
@@ -3748,27 +3820,6 @@ button.result-name:hover {
   background: var(--surface);
   box-shadow: var(--shadow-lg);
   animation: pop 0.14s ease-out;
-}
-
-.palette-input {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  height: 54px;
-  flex: none;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-3);
-}
-
-.palette-input input {
-  flex: 1;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none !important;
-  font-size: 16px;
 }
 
 .palette-list {
@@ -3813,6 +3864,8 @@ button.result-name:hover {
 }
 
 .palette-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 550;
   white-space: nowrap;
 }
@@ -3941,94 +3994,6 @@ button.result-name:hover {
 
 /* -------------------------------------------------------------- clone field */
 
-.clone-field {
-  flex: none;
-  position: relative;
-  padding: 2px 10px 4px;
-}
-
-.clone-panel {
-  border-radius: 9px;
-  border: 1px solid transparent;
-  transition:
-    width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
-    background 0.2s,
-    border-color 0.2s,
-    box-shadow 0.28s,
-    padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.clone-box {
-  position: relative;
-  display: flex;
-  border-radius: 7px;
-  transition: background 0.15s;
-}
-
-.clone-field:not(.expanded) .clone-box:hover {
-  background: var(--hover);
-}
-
-.clone-icon {
-  position: absolute;
-  left: 9px;
-  top: 8px;
-  color: var(--text-3);
-  opacity: 0.6;
-  pointer-events: none;
-  transition: opacity 0.2s, color 0.2s, transform 0.28s;
-}
-
-.clone-box textarea {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  max-height: 50vh;
-  padding: 5px 9px 5px 28px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  box-shadow: none;
-  resize: none;
-  overflow: hidden;
-  font: 12.5px/1.55 var(--font-ui);
-  color: var(--text-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-  transition: min-height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), font-size 0.2s;
-}
-
-.clone-box textarea::placeholder {
-  color: var(--text-3);
-  opacity: 0.75;
-}
-
-.clone-box textarea:focus {
-  box-shadow: none;
-}
-
-.clone-field.expanded .clone-panel {
-  background: var(--surface);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-lg);
-  padding: 4px 4px 8px;
-}
-
-.clone-field.expanded .clone-icon {
-  opacity: 1;
-  color: var(--accent);
-}
-
-.clone-field.expanded textarea {
-  min-height: 132px;
-  overflow-y: auto;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--text);
-  cursor: text;
-}
-
 .clone-hint {
   display: flex;
   align-items: center;
@@ -4056,70 +4021,12 @@ button.result-name:hover {
   background: var(--accent-soft);
 }
 
-/* In the sidebar the field keeps its one-line slot and the panel floats out
-   over the workspace, growing from the line into a wide box. */
-.clone-field.compact {
-  min-height: 38px;
-}
-
-.clone-field.compact .clone-panel {
-  position: absolute;
-  top: 2px;
-  left: 10px;
-  width: calc(var(--sidebar-width) - 20px);
-}
-
-.clone-field.compact.expanded {
-  z-index: 40;
-}
-
-.clone-field.compact.expanded .clone-panel {
-  width: min(600px, calc(100vw - 32px));
-}
-
-.clone-field.compact .clone-jobs {
-  /* Below the slot the floating panel rests in. */
-  margin-top: 34px;
-}
-
-/* On the overview the field sits in the page and opens where it is. */
-.clone-field.wide {
-  padding: 0;
-  margin-top: 18px;
-  animation: rise 0.45s ease-out both;
-}
-
-.clone-field.wide .clone-panel {
-  border-color: var(--border);
-  background: var(--surface);
-}
-
-.clone-field.wide:not(.expanded) .clone-panel:hover {
-  border-color: var(--border-strong);
-}
-
-.clone-field.wide .clone-icon {
-  left: 13px;
-  top: 12px;
-  transform: scale(1.15);
-}
-
-.clone-field.wide textarea {
-  padding: 9px 12px 9px 36px;
-  font-size: 13.5px;
-}
-
-.clone-field.wide.expanded textarea {
-  min-height: 150px;
-}
-
-.clone-field.wide .clone-hint {
-  font-size: 11.5px;
-}
-
 .clone-jobs {
+  flex: none;
+  max-height: 30vh;
+  overflow-y: auto;
   list-style: none;
-  margin: 6px 0 0;
+  margin: 6px 10px;
   padding: 0;
   display: flex;
   flex-direction: column;

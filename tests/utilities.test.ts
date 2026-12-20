@@ -8,7 +8,7 @@ import {
   uncountedWeeks,
   weekStart,
 } from "../src/activity";
-import { cloneName, cloneSources, isPending } from "../src/clone";
+import { cloneInput, cloneName, cloneSources, isPending } from "../src/clone";
 import { resultDetail } from "../src/components/SyncReportDialog";
 import { withoutLeadingTitle } from "../src/markdown";
 import {
@@ -176,6 +176,24 @@ describe("resultDetail", () => {
 });
 
 describe("clone sources", () => {
+  test("keeps search terms and ambiguous paths searchable", () => {
+    for (const text of ["", "readme", "a b/c", "../repo", "a/..", "src/lib/main", "owner/"]) {
+      expect(cloneInput(text)).toBe("search");
+    }
+    expect(cloneInput("  owner/repo.git\r\n")).toBe("shorthand");
+    expect(cloneInput("src/lib")).toBe("shorthand");
+  });
+
+  test("recognizes repository links, SSH remotes and multi-line pastes", () => {
+    for (const text of [
+      "github.com/owner/repo/tree/main",
+      "https://example.org/project.git",
+      "ssh://git@host:2222/group/repo",
+      "git@host:owner/repo.git",
+      "one/repo\r\n\r\ntwo/other",
+    ]) expect(cloneInput(text)).toBe("clone");
+  });
+
   test("splits typed and pasted lines", () => {
     expect(cloneSources("  openai/codex \n\r\n\nhttps://github.com/a/b.git\n")).toEqual([
       "openai/codex",

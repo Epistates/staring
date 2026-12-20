@@ -51,8 +51,21 @@ export function rankItems<T>(
   return scored.map(({ item }) => item);
 }
 
-export function localSearchFields(repo: {
+interface RepoIdentity {
   name: string;
+  remote?: { owner: string | null; repo: string | null } | null;
+}
+
+export function repoIdentityFields({ name, remote }: RepoIdentity): SearchField[] {
+  if (!remote?.owner) return [];
+  const fields = [{ text: `${remote.owner}/${name}`, weight: 4 }];
+  if (remote.repo && remote.repo !== name) {
+    fields.push({ text: `${remote.owner}/${remote.repo}`, weight: 4 });
+  }
+  return fields;
+}
+
+export function localSearchFields(repo: RepoIdentity & {
   relativePath: string;
   description: string | null;
   summary: string | null;
@@ -61,7 +74,6 @@ export function localSearchFields(repo: {
   languages: { name: string }[];
   tags: string[];
   primaryLanguage: string | null;
-  remote?: { owner: string | null; repo: string | null } | null;
   branch?: string | null;
 }): SearchField[] {
   return [
@@ -74,10 +86,7 @@ export function localSearchFields(repo: {
     { text: repo.languages.map((language) => language.name).join(" "), weight: 2 },
     { text: repo.tags.join(" "), weight: 4 },
     { text: repo.primaryLanguage ?? "", weight: 2 },
-    {
-      text: repo.remote?.owner ? `${repo.remote.owner}/${repo.remote.repo ?? ""}` : "",
-      weight: 2,
-    },
+    ...repoIdentityFields(repo),
     { text: repo.branch ?? "", weight: 1 },
   ];
 }

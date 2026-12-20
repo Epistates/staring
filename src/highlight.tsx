@@ -32,6 +32,24 @@ export function highlightText(text: string, query: string): ReactNode {
   return nodes;
 }
 
+export function RepoName({ owner, name, query }: {
+  owner?: string | null;
+  name: string;
+  query: string;
+}) {
+  if (!owner) return highlightText(name, query);
+  const fullName = `${owner}/${name}`;
+  if (searchTerms(query).some((term) => term.includes("/") && fullName.toLowerCase().includes(term))) {
+    return highlightText(fullName, query);
+  }
+  return (
+    <>
+      <span className="repo-owner" title={owner}>{highlightText(owner, query)}/</span>
+      {highlightText(name, query)}
+    </>
+  );
+}
+
 export function searchSnippet(text: string, query: string, length = 150): string {
   if (text.length <= length) return text;
   const tokens = searchTokens(query);

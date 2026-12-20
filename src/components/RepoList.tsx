@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useRef, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -17,11 +17,11 @@ import {
 } from "lucide-react";
 import { alignedActivity } from "../activity";
 import { formatCount, timeAgo } from "../format";
-import { bestSearchSnippet, highlightText } from "../highlight";
+import { bestSearchSnippet, highlightText, RepoName } from "../highlight";
 import type { Facets, RepoGroup } from "../library";
 import type { Density, Grouping, RepoSummary, SortKey } from "../types";
 import { Sparkline } from "./charts";
-import { Button, EmptyState, Kbd, LanguageDot, MenuButton, Spinner, cx } from "./ui";
+import { Button, EmptyState, LanguageDot, MenuButton, Spinner, cx } from "./ui";
 
 const DEFAULT_BRANCHES = new Set(["main", "master", "trunk", "develop"]);
 
@@ -147,7 +147,7 @@ const RepoRow = memo(function RepoRow({
         {...handlers}
       >
         <LanguageDot color={language ? languageColor : "transparent"} />
-        <span className="repo-name">{highlightText(repo.name, query)}</span>
+        <span className="repo-name"><RepoName owner={repo.remote?.owner} name={repo.name} query={query} /></span>
         {location && <span className="repo-location">{location}</span>}
         <StatusIcons repo={repo} compact />
         <span className="repo-age">{timeAgo(repo.lastModified)}</span>
@@ -170,7 +170,7 @@ const RepoRow = memo(function RepoRow({
       {...handlers}
     >
       <span className="repo-row-top">
-        <span className="repo-name">{highlightText(repo.name, query)}</span>
+        <span className="repo-name"><RepoName owner={repo.remote?.owner} name={repo.name} query={query} /></span>
         <StatusIcons repo={repo} />
       </span>
       {location && <span className="repo-location">{highlightText(location, query)}</span>}
@@ -217,8 +217,6 @@ export interface RepoListProps {
   readmeSearching: boolean;
   selectedId: string | null;
   query: string;
-  setQuery: (value: string) => void;
-  searchRef: RefObject<HTMLInputElement | null>;
   facets: Facets;
   onToggleFacet: (kind: keyof Facets, value: string) => void;
   onClearFilters: () => void;
@@ -315,7 +313,7 @@ export function RepoList(props: RepoListProps) {
           query
             ? props.readmeSearching
               ? "Searching READMEs…"
-              : "Names, descriptions, tags, topics and READMEs were searched."
+              : "Names, owners, descriptions, tags, topics and READMEs were searched."
             : activeFacets.length > 0
               ? "No repositories in this view match the active filters."
               : props.description
@@ -379,25 +377,6 @@ export function RepoList(props: RepoListProps) {
         <div className="list-header-actions">{props.headerActions}</div>
       </header>
       <div className="list-toolbar">
-        <label className="search-field">
-          <Search size={14} strokeWidth={2} />
-          <input
-            ref={props.searchRef}
-            value={query}
-            onChange={(event) => props.setQuery(event.currentTarget.value)}
-            placeholder="Search repositories"
-            spellCheck={false}
-            aria-label="Filter repositories"
-          />
-          {props.readmeSearching && <Spinner size={12} />}
-          {query ? (
-            <button type="button" className="search-clear" onClick={() => props.setQuery("")} aria-label="Clear search">
-              <X size={13} />
-            </button>
-          ) : (
-            <Kbd>/</Kbd>
-          )}
-        </label>
         <MenuButton
           title="Group by"
           label={GROUPING_LABELS[props.grouping]}

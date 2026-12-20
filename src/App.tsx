@@ -21,8 +21,8 @@ import {
 } from "lucide-react";
 import { api, chooseDirectory, localFileUrl, onEvent, openExternal } from "./api";
 import { nowSeconds, weekStart } from "./activity";
-import { CloneField, type CloneFieldHandle } from "./components/CloneField";
-import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
+import { UniversalBar, CloneJobs, type UniversalBarHandle } from "./components/UniversalBar";
+import type { PaletteCommand } from "./components/CommandPalette";
 import { FilePreview } from "./components/FilePreview";
 import { Overview } from "./components/Overview";
 import { RepoDetail, type DetailTab, type RepoActions } from "./components/RepoDetail";
@@ -182,7 +182,9 @@ function App() {
 
   const [apps, setApps] = useState<InstalledApps | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const cloneField = useRef<CloneFieldHandle>(null);
+  const bar = useRef<UniversalBarHandle>(null);
+  const [dependencyQuery, setDependencyQuery] = useState<string | null>(null);
+  useEffect(() => setDependencyQuery(null), [view, selectedId, detailTab]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{ repo: RepoSummary; x: number; y: number } | null>(null);
@@ -191,7 +193,6 @@ function App() {
     return value >= LIST_WIDTH.min && value <= LIST_WIDTH.max ? value : LIST_WIDTH.fallback;
   });
 
-  const searchRef = useRef<HTMLInputElement>(null);
   const grouping = parseGrouping(settings?.grouping);
   const sort = parseSort(settings?.sort);
   const density: Density = settings?.density === "compact" ? "compact" : "comfortable";
@@ -283,18 +284,14 @@ function App() {
   }, [libraryRepos]);
 
   const localNames = useMemo(() => new Set(localByFullName.keys()), [localByFullName]);
-  const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
+  const selected = selectedId && order.length ? (byId.get(selectedId) ?? null) : null;
   const inList = view !== "overview" && view !== "stars";
 
   // Keep a selection that belongs to what's on screen.
-  const facetsKey = JSON.stringify(facets);
   useEffect(() => {
-    if (!inList) return;
-    const visible = orderRef.current;
-    if (visible.length === 0) return;
-    if (!selectedId || !visible.some((repo) => repo.id === selectedId)) setSelectedId(visible[0].id);
-    // Only re-evaluate when the user changes what the list shows.
-  }, [view, facetsKey, trimmedQuery, inList, order.length === 0]);
+    if (!inList || !order.length) return;
+    if (!selectedId || !order.some((repo) => repo.id === selectedId)) setSelectedId(order[0].id);
+  }, [inList, order, selectedId]);
 
   // README full-text search, debounced, for repositories in the current view.
   const readmeEntries = useMemo(
@@ -311,6 +308,7 @@ function App() {
       return;
     }
     let cancelled = false;
+    setReadmeMatches(new Map());
     setReadmeSearching(true);
     const timer = window.setTimeout(() => {
       api
@@ -483,8 +481,7 @@ function App() {
     else notify(`${baseName(path)} is not in the library yet.`);
   };
   const cloneStar = (fullName: string) => {
-    if (cloneRoot) cloneQueue.enqueue(cloneRoot, [fullName]);
-    else cloneField.current?.focus(fullName);
+    bar.current?.clone(fullName);
   };
 
   const copy = useCallback(
@@ -810,7 +807,7 @@ function App() {
     let list = starQuery.trim()
       ? rankItems(stars, starQuery.trim(), (star) => [
           { text: star.name, weight: 5 },
-          { text: star.owner, weight: 3 },
+          { text: star.fullName, weight: 3 },
           { text: star.description ?? "", weight: 2 },
           { text: star.topics.join(" "), weight: 3 },
           { text: star.language ?? "", weight: 2 },
@@ -895,9 +892,9 @@ function App() {
     [selectedId, selectedStar, view, visibleStars],
   );
 
-  const modalOpen = settingsOpen || paletteOpen || Boolean(previewPath) || reportOpen;
-  const keyState = useRef({ modalOpen, selected, view, moveSelection, actions, addRoot, inList, query, starQuery });
-  keyState.current = { modalOpen, selected, view, moveSelection, actions, addRoot, inList, query, starQuery };
+  const modalOpen = settingsOpen || Boolean(previewPath) || reportOpen;
+  const keyState = useRef({ modalOpen, selected, moveSelection, actions, addRoot, inList });
+  keyState.current = { modalOpen, selected, moveSelection, actions, addRoot, inList };
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -911,12 +908,12 @@ function App() {
       const command = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
 
+      if (state.modalOpen || event.isComposing) return;
       if (command && key === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
         return;
       }
-      if (state.modalOpen) return;
 
       if (command && key === ",") {
         event.preventDefault();
@@ -926,8 +923,7 @@ function App() {
         void state.addRoot();
       } else if (command && key === "f" && !event.shiftKey) {
         event.preventDefault();
-        if (state.view === "overview") setViewState("all");
-        window.setTimeout(() => searchRef.current?.select(), 0);
+        bar.current?.search();
       } else if (command && key === "r" && event.shiftKey) {
         event.preventDefault();
         if (state.selected && state.inList) state.actions.reveal(state.selected.path);
@@ -943,38 +939,18 @@ function App() {
       } else if (command && /^[1-4]$/.test(key) && state.inList) {
         event.preventDefault();
         setDetailTabState(DETAIL_TABS[Number(key) - 1]);
-      } else if (typing) {
-        if (target === searchRef.current) {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            state.moveSelection(event.key === "ArrowDown" ? 1 : -1);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            if (state.view === "stars" ? state.starQuery : state.query) {
-              if (state.view === "stars") setStarQuery("");
-              else setQuery("");
-            } else {
-              searchRef.current?.blur();
-            }
-          } else if (event.key === "Enter" && state.selected && state.inList) {
-            event.preventDefault();
-            searchRef.current?.blur();
-          }
-        }
-      } else if (!command && !event.altKey) {
+      } else if (!typing && !command && !event.altKey) {
         if (event.key === "/") {
           event.preventDefault();
-          if (state.view === "overview") setViewState("all");
-          window.setTimeout(() => searchRef.current?.focus(), 0);
+          bar.current?.search();
         } else if (event.key === "ArrowDown" || key === "j") {
           event.preventDefault();
           state.moveSelection(1);
         } else if (event.key === "ArrowUp" || key === "k") {
           event.preventDefault();
           state.moveSelection(-1);
-        } else if (event.key === "Escape" && (state.query || state.starQuery)) {
-          setQuery("");
-          setStarQuery("");
+        } else if (event.key === "Escape") {
+          bar.current?.clear();
         }
       }
     };
@@ -998,7 +974,7 @@ function App() {
       })),
       { id: "view-stars", section: "Go to", label: "GitHub Stars", icon: Star, run: () => setView("stars") },
       { id: "add-root", section: "Library", label: "Add folder…", icon: FolderPlus, shortcut: "⌘O", run: () => void addRoot() },
-      { id: "clone", section: "Library", label: "Clone repositories…", icon: Download, run: () => window.setTimeout(() => cloneField.current?.focus(), 0) },
+      { id: "clone", section: "Library", label: "Clone repositories…", icon: Download, run: () => bar.current?.clone() },
       { id: "rescan", section: "Library", label: "Rescan all folders", icon: RefreshCw, shortcut: "⌘R", run: () => void rescan() },
       { id: "fetch-all", section: "Library", label: "Fetch all remotes", icon: RefreshCw, keywords: "git sync", run: fetchAll, disabled: Boolean(gitTask) },
       { id: "pull-all", section: "Library", label: "Pull all (fast-forward only)", icon: ArrowDownToLine, keywords: "git sync update", run: pullAll, disabled: Boolean(gitTask) },
@@ -1170,17 +1146,6 @@ function App() {
         onRescan={() => void rescan()}
         onFetchAll={fetchAll}
         fetching={gitTask?.operation === "fetch"}
-        cloneField={
-          <CloneField
-            variant="wide"
-            roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
-            defaultRoot={cloneRoot}
-            onClone={cloneQueue.enqueue}
-            onDismiss={cloneQueue.dismiss}
-            onShow={showClone}
-            onNotify={notify}
-          />
-        }
       />
     );
   } else if (view === "stars") {
@@ -1193,7 +1158,6 @@ function App() {
           hasToken={hasToken}
           selected={currentStar?.fullName ?? null}
           query={starQuery}
-          onQuery={setStarQuery}
           onSelect={setSelectedStar}
           filter={starFilter}
           onFilter={setStarFilter}
@@ -1202,7 +1166,6 @@ function App() {
           localNames={localNames}
           onRefresh={() => void loadStars(true)}
           onOpenSettings={() => setSettingsOpen(true)}
-          searchRef={searchRef}
         />
         {splitter}
         <StarDetail
@@ -1230,8 +1193,6 @@ function App() {
           readmeSearching={readmeSearching}
           selectedId={selectedId}
           query={query}
-          setQuery={setQuery}
-          searchRef={searchRef}
           facets={facets}
           onToggleFacet={toggleFacet}
           onClearFilters={() => {
@@ -1262,6 +1223,8 @@ function App() {
           loading={detailsLoading}
           error={detailsError}
           query={trimmedQuery}
+          dependencyQuery={dependencyQuery ?? ""}
+          onFilterDependencies={() => bar.current?.dependencies()}
           tab={detailTab}
           setTab={setDetailTabState}
           actions={actions}
@@ -1291,26 +1254,39 @@ function App() {
         onForgetRoot={(root) => void library.forgetRoot(root)}
         onRevealRoot={(root) => actions.reveal(root)}
         onAddRoot={() => void addRoot()}
-        cloneField={
-          <CloneField
-            ref={cloneField}
-            roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
-            defaultRoot={cloneRoot}
-            jobs={cloneQueue.jobs}
-            onClone={cloneQueue.enqueue}
-            onDismiss={cloneQueue.dismiss}
-            onShow={showClone}
-            onNotify={notify}
-          />
-        }
+        cloneJobs={<CloneJobs jobs={cloneQueue.jobs} onDismiss={cloneQueue.dismiss} onShow={showClone} />}
         languages={languages}
         tags={tags}
         facets={facets}
         onToggleFacet={toggleFacet}
         starsCount={stars ? stars.length : null}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenPalette={() => setPaletteOpen(true)}
         status={status}
+      />
+      <UniversalBar
+        ref={bar}
+        query={view === "stars" ? starQuery : inList ? query : ""}
+        onQuery={(value) => {
+          if (view === "stars") setStarQuery(value);
+          else {
+            if (view === "overview" && value) setView("all");
+            setQuery(value);
+          }
+        }}
+        stars={view === "stars"}
+        searching={view === "stars" ? starsLoading : readmeSearching}
+        onMove={moveSelection}
+        dependencyQuery={dependencyQuery}
+        onDependencyQuery={setDependencyQuery}
+        commands={paletteCommands}
+        repos={libraryRepos}
+        paletteOpen={paletteOpen}
+        onPalette={setPaletteOpen}
+        onSelectRepo={(repo) => selectRepo(repo.id)}
+        roots={[...activeRoots, ...(settings?.recentRoots ?? [])]}
+        defaultRoot={cloneRoot}
+        onClone={cloneQueue.enqueue}
+        onNotify={notify}
       />
       <div
         className={view === "overview" ? "workspace overview" : "workspace"}
@@ -1321,14 +1297,6 @@ function App() {
 
       {rowMenu && (
         <Menu x={rowMenu.x} y={rowMenu.y} entries={rowMenuEntries(rowMenu.repo)} onClose={() => setRowMenu(null)} />
-      )}
-      {paletteOpen && (
-        <CommandPalette
-          commands={paletteCommands}
-          repos={libraryRepos}
-          onSelectRepo={(repo) => selectRepo(repo.id)}
-          onClose={() => setPaletteOpen(false)}
-        />
       )}
       {settingsOpen && settings && (
         <SettingsDialog
